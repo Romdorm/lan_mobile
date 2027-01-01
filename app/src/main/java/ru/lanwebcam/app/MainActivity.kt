@@ -1,0 +1,558 @@
+package ru.lanwebcam.app
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.Surface
+import android.widget.Toast
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import ru.lanwebcam.app.databinding.ActivityMainBinding
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private var cameraPermissionGranted = false
+    private var attachedPreview: Preview? = null
+    private var rendering = false
+    private var uiStarted = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            updatePreviewVisibility()
+        }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val granted = result[Manifest.permission.CAMERA] == true
+        cameraPermissionGranted = granted
+        if (granted) {
+            AppPreferences.setWantsStreaming(this, true)
+            startWebcam()
+        } else {
+            render(WebcamStateHolder.state.value)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, windowInsets ->
+            val bars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            windowInsets
+        }
+
+        setupListeners()
+
+        cameraPermissionGranted = hasCameraPermission()
+        WebcamStateHolder.setIdleSettings(
+            AppPreferences.quality(this),
+            AppPreferences.facing(this),
+        )
+        render(WebcamStateHolder.state.value)
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                WebcamStateHolder.state.collect { state -> render(state) }
+            }
+        }
+
+        if (cameraPermissionGranted) {
+            if (AppPreferences.wantsStreaming(this) && !WebcamStateHolder.state.value.isActive) {
+                startWebcam()
+            }
+        } else {
+            requestCameraPermission()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        uiStarted = true
+        ContextCompat.registerReceiver(
+            this,
+            screenReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        updatePreviewVisibility()
+    }
+
+    override fun onStop() {
+        uiStarted = false
+        try {
+            unregisterReceiver(screenReceiver)
+        } catch (_: IllegalArgumentException) {
+        }
+        updatePreviewVisibility()
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val hadPermission = cameraPermissionGranted
+        cameraPermissionGranted = hasCameraPermission()
+        if (cameraPermissionGranted && !hadPermission) {
+            AppPreferences.setWantsStreaming(this, true)
+            startWebcam()
+        }
+        render(WebcamStateHolder.state.value)
+        binding.previewView.post { syncRotationIfActive() }
+    }
+
+    private fun setupListeners() {
+        binding.btnToggleStream.setOnClickListener {
+            if (!cameraPermissionGranted) {
+                requestCameraPermission()
+                return@setOnClickListener
+            }
+            if (WebcamStateHolder.state.value.isActive) {
+                AppPreferences.setWantsStreaming(this, false)
+                WebcamService.stop(this)
+            } else {
+                AppPreferences.setWantsStreaming(this, true)
+                startWebcam()
+            }
+        }
+
+        binding.btnSwitchCamera.setOnClickListener {
+            if (!cameraPermissionGranted) return@setOnClickListener
+            val current = WebcamStateHolder.state.value
+            val next = if (current.lensFacing == CameraSelector.LENS_FACING_FRONT) {
+                CameraSelector.LENS_FACING_BACK
+            } else {
+                CameraSelector.LENS_FACING_FRONT
+            }
+            AppPreferences.setFacing(this, next)
+            if (current.isActive) {
+                WebcamService.switchCamera(this)
+            } else {
+                WebcamStateHolder.update { it.copy(lensFacing = next) }
+            }
+        }
+
+        binding.qualityGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || rendering) return@addOnButtonCheckedListener
+            val next = when (checkedId) {
+                R.id.btnSd -> StreamQuality.SD
+                R.id.btnHd -> StreamQuality.HD
+                R.id.btnMax -> StreamQuality.MAX
+                else -> return@addOnButtonCheckedListener
+            }
+            val current = WebcamStateHolder.state.value
+            if (next == current.quality) return@addOnButtonCheckedListener
+            AppPreferences.setQuality(this, next)
+            if (current.isActive) {
+                WebcamService.setQuality(this, next)
+            } else {
+                WebcamStateHolder.update { it.copy(quality = next) }
+            }
+        }
+
+        binding.btnCopy.setOnClickListener {
+            val url = WebcamStateHolder.state.value.urls.firstOrNull() ?: return@setOnClickListener
+            val clipboard = getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText(getString(R.string.clipboard_label), url))
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                Toast.makeText(this, R.string.address_copied, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        binding.btnCopyEmbed.setOnClickListener {
+            val url = WebcamStateHolder.state.value.urls.firstOrNull() ?: return@setOnClickListener
+            val clipboard = getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(
+                ClipData.newPlainText(getString(R.string.embed_clipboard_label), embedAddress(url)),
+            )
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                Toast.makeText(this, R.string.embed_address_copied, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        binding.btnFiles.setOnClickListener {
+            startActivity(Intent(this, FileShareActivity::class.java))
+        }
+
+        binding.btnOpen.setOnClickListener {
+            val url = WebcamStateHolder.state.value.urls.firstOrNull() ?: return@setOnClickListener
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this, R.string.browser_not_found, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun render(state: WebcamState) {
+        rendering = true
+        try {
+            val permitted = cameraPermissionGranted
+            val active = state.isActive && permitted
+            val streaming = state.phase == StreamPhase.STREAMING && permitted
+            val failed = state.phase == StreamPhase.ERROR
+
+            val preview = state.preview
+            if (preview !== attachedPreview) {
+                attachedPreview = preview
+                // PreviewView exposes its surface provider; the camera Preview consumes it.
+                // When preview is null the overlay covers the old surface.
+                preview?.setSurfaceProvider(binding.previewView.surfaceProvider)
+            }
+
+            // PreviewView mirrors the front camera. Flip it back so the local
+            // preview matches the JPEG that other devices receive.
+            val targetScaleX = if (state.lensFacing == CameraSelector.LENS_FACING_FRONT) -1f else 1f
+            if (binding.previewView.scaleX != targetScaleX) {
+                binding.previewView.scaleX = targetScaleX
+            }
+
+            renderStatus(state, permitted)
+            renderPreviewOverlay(state, permitted)
+            renderAddress(state, active, permitted, failed)
+            renderControls(state, active, permitted, failed)
+        } finally {
+            rendering = false
+        }
+    }
+
+    private fun renderStatus(state: WebcamState, permitted: Boolean) {
+        val textRes: Int
+        val backgroundRes: Int
+        val foregroundRes: Int
+        when {
+            !permitted -> {
+                textRes = R.string.status_no_permission
+                backgroundRes = R.color.status_idle_bg
+                foregroundRes = R.color.status_idle_text
+            }
+
+            state.phase == StreamPhase.STREAMING -> {
+                textRes = R.string.status_streaming
+                backgroundRes = R.color.status_live_bg
+                foregroundRes = R.color.status_live_text
+            }
+
+            state.phase == StreamPhase.STARTING -> {
+                textRes = R.string.status_starting
+                backgroundRes = R.color.status_start_bg
+                foregroundRes = R.color.status_start_text
+            }
+
+            state.phase == StreamPhase.ERROR -> {
+                textRes = R.string.status_error
+                backgroundRes = R.color.status_error_bg
+                foregroundRes = R.color.status_error_text
+            }
+
+            else -> {
+                textRes = R.string.status_idle
+                backgroundRes = R.color.status_idle_bg
+                foregroundRes = R.color.status_idle_text
+            }
+        }
+        val foreground = color(foregroundRes)
+        binding.tvStatus.setText(textRes)
+        binding.tvStatus.setTextColor(foreground)
+        binding.statusDot.backgroundTintList = ColorStateList.valueOf(foreground)
+        binding.statusPill.backgroundTintList = ColorStateList.valueOf(color(backgroundRes))
+    }
+
+    private fun renderPreviewOverlay(state: WebcamState, permitted: Boolean) {
+        val titleRes: Int?
+        val subtitleRes: Int
+        val showProgress: Boolean
+        when {
+            !permitted -> {
+                titleRes = R.string.preview_no_permission_title
+                subtitleRes = R.string.preview_no_permission_subtitle
+                showProgress = false
+            }
+
+            state.phase == StreamPhase.STARTING -> {
+                titleRes = R.string.preview_starting_title
+                subtitleRes = R.string.preview_starting_subtitle
+                showProgress = true
+            }
+
+            state.phase == StreamPhase.STREAMING -> {
+                titleRes = null
+                subtitleRes = 0
+                showProgress = false
+            }
+
+            state.phase == StreamPhase.ERROR -> {
+                titleRes = R.string.preview_error_title
+                subtitleRes = R.string.preview_error_fallback
+                showProgress = false
+            }
+
+            else -> {
+                titleRes = R.string.preview_off_title
+                subtitleRes = R.string.preview_off_subtitle
+                showProgress = false
+            }
+        }
+
+        binding.previewOverlay.isVisible = titleRes != null
+        if (titleRes != null) {
+            binding.tvPreviewTitle.setText(titleRes)
+            binding.tvPreviewSubtitle.text = when {
+                state.phase == StreamPhase.ERROR && permitted -> {
+                    state.error ?: getString(R.string.preview_error_fallback)
+                }
+
+                else -> getString(subtitleRes)
+            }
+            binding.progressStart.isVisible = showProgress
+            binding.ivPreviewIcon.isVisible = !showProgress
+        }
+
+        val showMetrics = permitted && state.phase == StreamPhase.STREAMING &&
+            state.width > 0 && state.height > 0
+        binding.tvMetrics.isVisible = showMetrics
+        if (showMetrics) {
+            binding.tvMetrics.text = getString(
+                R.string.metrics_format,
+                state.width,
+                state.height,
+                state.fps,
+            )
+        }
+
+        val showClients = permitted && state.phase == StreamPhase.STREAMING
+        binding.tvClients.isVisible = showClients
+        if (showClients) {
+            binding.tvClients.text = getString(R.string.clients_format, state.clients)
+        }
+    }
+
+    private fun renderAddress(
+        state: WebcamState,
+        active: Boolean,
+        permitted: Boolean,
+        failed: Boolean,
+    ) {
+        val primaryUrl = if (active) state.urls.firstOrNull() else null
+        val hasUrl = primaryUrl != null
+
+        when {
+            !permitted -> {
+                binding.tvUrl.setText(R.string.url_placeholder)
+                binding.tvUrl.setTextColor(color(R.color.text_muted))
+                binding.tvUrlHint.setText(R.string.url_hint_no_permission)
+            }
+
+            active && primaryUrl != null -> {
+                binding.tvUrl.text = primaryUrl
+                binding.tvUrl.setTextColor(color(R.color.accent))
+                binding.tvUrlHint.setText(R.string.url_hint_active)
+            }
+
+            active -> {
+                binding.tvUrl.setText(R.string.url_no_network)
+                binding.tvUrl.setTextColor(color(R.color.text_muted))
+                binding.tvUrlHint.setText(R.string.url_hint_no_network)
+            }
+
+            else -> {
+                binding.tvUrl.setText(R.string.url_placeholder)
+                binding.tvUrl.setTextColor(color(R.color.text_muted))
+                binding.tvUrlHint.setText(
+                    if (failed) R.string.url_hint_error else R.string.url_hint_idle,
+                )
+            }
+        }
+
+        val extraUrls = if (active) state.urls.drop(1) else emptyList()
+        binding.tvExtraUrls.isVisible = extraUrls.isNotEmpty()
+        if (extraUrls.isNotEmpty()) {
+            binding.tvExtraUrls.text = getString(
+                R.string.extra_urls_format,
+                extraUrls.joinToString("\n"),
+            )
+        }
+
+        binding.btnCopy.isEnabled = hasUrl
+        binding.btnCopy.alpha = if (hasUrl) 1f else DISABLED_ALPHA
+        binding.btnOpen.isEnabled = hasUrl
+        binding.btnOpen.alpha = if (hasUrl) 1f else DISABLED_ALPHA
+        binding.btnCopyEmbed.isEnabled = hasUrl
+        binding.btnCopyEmbed.alpha = if (hasUrl) 1f else DISABLED_ALPHA
+    }
+
+    private fun renderControls(
+        state: WebcamState,
+        active: Boolean,
+        permitted: Boolean,
+        failed: Boolean,
+    ) {
+        val qualityButton = when (state.quality) {
+            StreamQuality.SD -> R.id.btnSd
+            StreamQuality.HD -> R.id.btnHd
+            StreamQuality.MAX -> R.id.btnMax
+        }
+        if (binding.qualityGroup.checkedButtonId != qualityButton) {
+            binding.qualityGroup.check(qualityButton)
+        }
+        binding.btnSd.isEnabled = permitted
+        binding.btnHd.isEnabled = permitted
+        binding.btnMax.isEnabled = permitted
+        binding.qualityGroup.alpha = if (permitted) 1f else DISABLED_ALPHA
+        binding.tvQualityHint.isVisible = permitted && state.quality == StreamQuality.MAX
+
+        binding.btnSwitchCamera.setText(
+            if (state.lensFacing == CameraSelector.LENS_FACING_FRONT) {
+                R.string.camera_front_button
+            } else {
+                R.string.camera_back_button
+            },
+        )
+        binding.btnSwitchCamera.isEnabled = permitted
+        binding.btnSwitchCamera.alpha = if (permitted) 1f else DISABLED_ALPHA
+
+        val textRes: Int
+        val iconRes: Int
+        val backgroundRes: Int
+        val foregroundRes: Int
+        when {
+            !permitted -> {
+                textRes = R.string.grant_camera
+                iconRes = R.drawable.ic_videocam
+                backgroundRes = R.color.accent
+                foregroundRes = R.color.on_accent
+            }
+
+            active -> {
+                textRes = R.string.stop_stream
+                iconRes = R.drawable.ic_stop
+                backgroundRes = R.color.stop_bg
+                foregroundRes = R.color.stop_text
+            }
+
+            else -> {
+                textRes = if (failed) R.string.retry_stream else R.string.start_stream
+                iconRes = R.drawable.ic_play
+                backgroundRes = R.color.accent
+                foregroundRes = R.color.on_accent
+            }
+        }
+        val foreground = color(foregroundRes)
+        binding.btnToggleStream.setText(textRes)
+        binding.btnToggleStream.setIconResource(iconRes)
+        binding.btnToggleStream.backgroundTintList = ColorStateList.valueOf(color(backgroundRes))
+        binding.btnToggleStream.setTextColor(foreground)
+        binding.btnToggleStream.iconTint = ColorStateList.valueOf(foreground)
+    }
+
+    private fun startWebcam() {
+        ContextCompat.startForegroundService(
+            this,
+            WebcamService.startIntent(this, currentDisplayRotation()),
+        )
+    }
+
+    private fun syncRotationIfActive() {
+        if (!WebcamStateHolder.state.value.isActive) return
+        val rotation = binding.previewView.display?.rotation ?: currentDisplayRotation()
+        if (rotation != WebcamStateHolder.state.value.rotation) {
+            WebcamService.updateRotation(this, rotation)
+        }
+    }
+
+    private fun currentDisplayRotation(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display?.rotation ?: Surface.ROTATION_0
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.rotation
+        }
+    }
+
+    private fun updatePreviewVisibility() {
+        val interactive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        PreviewVisibility.setWanted(uiStarted && interactive)
+    }
+
+    private fun embedAddress(baseUrl: String): String = baseUrl.trimEnd('/') + "/embed"
+
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun requestCameraPermission() {
+        val uiPrefs = getSharedPreferences(UI_PREFS, MODE_PRIVATE)
+        val askedBefore = uiPrefs.getBoolean(KEY_CAMERA_ASKED, false)
+        if (askedBefore && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
+            openAppSettings()
+            return
+        }
+
+        uiPrefs.edit().putBoolean(KEY_CAMERA_ASKED, true).apply()
+        val permissions = mutableListOf(Manifest.permission.CAMERA)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissions += Manifest.permission.POST_NOTIFICATIONS
+        }
+        permissionLauncher.launch(permissions.toTypedArray())
+    }
+
+    private fun openAppSettings() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", packageName, null),
+                ),
+            )
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.settings_not_found, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun color(resourceId: Int): Int = ContextCompat.getColor(this, resourceId)
+
+    companion object {
+        private const val UI_PREFS = "lan_webcam_ui"
+        private const val KEY_CAMERA_ASKED = "camera_permission_asked"
+        private const val DISABLED_ALPHA = 0.4f
+    }
+}

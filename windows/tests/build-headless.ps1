@@ -1,0 +1,39 @@
+$ErrorActionPreference = 'Stop'
+
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$dir = Join-Path $env:TEMP 'lanwebcam-win-e2e'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+
+Copy-Item (Join-Path $root 'vendor\UnityCapture\UnityCaptureFilter64.dll') (Join-Path $dir 'UnityCaptureFilter64.dll') -Force
+
+$sources = @(
+    'src\NativeMethods.cs',
+    'src\UnityCaptureSender.cs',
+    'src\VirtualCameraRegistration.cs',
+    'src\FrameConverter.cs',
+    'src\MjpegClient.cs',
+    'src\VirtualCamEngine.cs',
+    'tests\HeadlessStreamer.cs'
+)
+$fullSources = @()
+foreach ($source in $sources) {
+    $fullSources += (Join-Path $root $source)
+}
+
+$arguments = @(
+    '/nologo',
+    '/target:exe',
+    '/platform:x64',
+    '/optimize+',
+    '/unsafe+',
+    '/codepage:65001',
+    '/r:System.dll',
+    '/r:System.Core.dll',
+    '/r:System.Drawing.dll',
+    ('/out:' + (Join-Path $dir 'HeadlessStreamer.exe'))
+) + $fullSources
+
+& $csc $arguments
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Write-Host (Join-Path $dir 'HeadlessStreamer.exe')

@@ -1,0 +1,10 @@
+UnityCapture DirectShow filter (64-bit)
+Source: https://github.com/schellingb/UnityCapture
+Commit: 3ed54c325e0ad71afcf4f246c07e5e17b3d7f2d2
+File: Install/UnityCaptureFilter64.dll
+SHA-256: 72812f5363d8ecb45632253f8c8c888844b1b62e27616f3c8cc21064ccde25e5
+License: MIT (see LICENSE.txt)
+
+The DLL is bundled unmodified. The Windows program uses it as a user-mode
+DirectShow virtual camera filter and writes frames through its shared memory
+protocol.

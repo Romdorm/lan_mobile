@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#080c12">
+<title>LAN Webcam — предпросмотр</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #080c12;
+    --panel: #111923;
+    --line: #243144;
+    --text: #f2f6fb;
+    --muted: #8f9db2;
+    --accent: #3ddc97;
+    --danger: #ff8f8f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: radial-gradient(1200px 700px at 50% 0%, #132232 0%, var(--bg) 60%);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px 22px;
+    max-width: 1400px;
+    width: 100%;
+    margin: 0 auto;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .mark {
+    width: 38px; height: 38px; border-radius: 12px; flex: none;
+    background: #173128; border: 1px solid #2a5648;
+    display: grid; place-items: center; color: var(--accent);
+  }
+  h1 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: .2px; }
+  .sub { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 8px 12px; border-radius: 999px;
+    background: #182431; color: #b9c5d4;
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #93a1b3; }
+  .pill.live { background: #143b2e; color: #66e4b0; }
+  .pill.live .dot { background: var(--accent); box-shadow: 0 0 0 4px rgba(61, 220, 151, .13); }
+  .pill.error { background: #3b1e24; color: #ff9c9c; }
+  .pill.error .dot { background: var(--danger); }
+  main {
+    flex: 1;
+    width: 100%;
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 4px 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .stage {
+    position: relative;
+    flex: 1;
+    min-height: 240px;
+    border-radius: 20px;
+    overflow: hidden;
+    background: #030609;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .35);
+  }
+  #stream {
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-height: calc(100dvh - 190px);
+    object-fit: contain;
+    background: #030609;
+    transition: opacity .2s ease;
+  }
+  #stream:not(.ready) { opacity: 0; }
+  .stage-overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; text-align: center; padding: 24px;
+    color: var(--muted);
+    background: radial-gradient(700px 300px at 50% 45%, #101b28, #030609);
+    transition: opacity .25s ease;
+    pointer-events: none;
+  }
+  .stage-overlay.hidden { opacity: 0; visibility: hidden; transition: opacity .25s ease, visibility 0s linear .25s; }
+  .spinner {
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 3px solid rgba(255, 255, 255, .12);
+    border-top-color: var(--accent);
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .stage-overlay strong { color: var(--text); font-size: 16px; font-weight: 600; }
+  .stage-overlay span { font-size: 13px; max-width: 420px; line-height: 1.45; }
+  .meta {
+    position: absolute; left: 14px; bottom: 14px;
+    display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none;
+  }
+  .chip {
+    padding: 7px 11px; border-radius: 999px;
+    background: rgba(8, 12, 18, .78);
+    border: 1px solid rgba(255, 255, 255, .08);
+    backdrop-filter: blur(8px);
+    font-size: 12px; color: #d8e1ed;
+    font-variant-numeric: tabular-nums;
+  }
+  .chip:empty { display: none; }
+  .actions {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap;
+  }
+  .buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+  button, a.btn {
+    appearance: none; cursor: pointer;
+    border: 1px solid var(--line);
+    background: var(--panel); color: var(--text);
+    border-radius: 13px; min-height: 44px; padding: 0 16px;
+    font: inherit; font-size: 13px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    text-decoration: none;
+    transition: background .15s ease, border-color .15s ease, transform .1s ease;
+  }
+  button:hover, a.btn:hover { background: #172332; border-color: #34465d; }
+  button:active, a.btn:active { transform: translateY(1px); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #05261a; }
+  button.primary:hover { background: #55e6a8; border-color: #55e6a8; }
+  a.btn.disabled { opacity: .4; cursor: default; pointer-events: none; }
+  .hint { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0; text-align: right; }
+  code {
+    background: rgba(255, 255, 255, .06);
+    border: 1px solid rgba(255, 255, 255, .06);
+    border-radius: 6px; padding: 2px 6px; color: #c8d4e3;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .stage:fullscreen { width: 100vw; height: 100vh; border: 0; border-radius: 0; }
+  .stage:fullscreen #stream { max-height: 100vh; height: 100vh; }
+  @media (max-width: 640px) {
+    header { padding: 14px 16px; }
+    main { padding: 0 16px 18px; }
+    .sub { display: none; }
+    #stream { max-height: 68dvh; }
+    .hint { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M17,10.5V7c0,-0.55 -0.45,-1 -1,-1H4c-0.55,0 -1,0.45 -1,1v10c0,0.55 0.45,1 1,1h12c0.55,0 1,-0.45 1,-1v-3.5l4,4v-11l-4,4z"/></svg>
+    </div>
+    <div>
+      <h1>LAN Webcam</h1>
+      <p class="sub">Предпросмотр потока с телефона</p>
+    </div>
+  </div>
+  <div id="status" class="pill" role="status" aria-live="polite">
+    <span class="dot"></span><span id="statusText">Подключение…</span>
+  </div>
+</header>
+
+<main>
+  <section class="stage" id="stage">
+    <img id="stream" alt="Прямой эфир с камеры">
+    <div class="stage-overlay" id="overlay" aria-hidden="false">
+      <div class="spinner" id="spinner" aria-hidden="true"></div>
+      <strong id="overlayTitle">Подключаемся к камере…</strong>
+      <span id="overlayText">Изображение появится через несколько секунд.</span>
+    </div>
+    <div class="meta" aria-hidden="true">
+      <div class="chip" id="chipSize"></div>
+      <div class="chip" id="chipFps"></div>
+    </div>
+  </section>
+
+  <div class="actions">
+    <div class="buttons">
+      <button id="reconnect" type="button">Переподключить</button>
+      <a id="snapshot" class="btn disabled" href="/snapshot.jpg" download="lan-webcam.jpg" aria-disabled="true">Снимок</a>
+      <button id="fullscreen" type="button">Во весь экран</button>
+    </div>
+    <p class="hint">Прямой MJPEG-поток: <code>/stream</code></p>
+  </div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  const img = document.getElementById('stream');
+  const stage = document.getElementById('stage');
+  const overlay = document.getElementById('overlay');
+  const spinner = document.getElementById('spinner');
+  const overlayTitle = document.getElementById('overlayTitle');
+  const overlayText = document.getElementById('overlayText');
+  const statusEl = document.getElementById('status');
+  const statusText = document.getElementById('statusText');
+  const chipSize = document.getElementById('chipSize');
+  const chipFps = document.getElementById('chipFps');
+  const reconnectBtn = document.getElementById('reconnect');
+  const snapshot = document.getElementById('snapshot');
+  const fullscreenBtn = document.getElementById('fullscreen');
+
+  let reconnectTimer = null;
+  let firstFrameTimer = null;
+  let connectedAt = 0;
+  let live = false;
+
+  function setStatus(kind, text) {
+    statusEl.classList.remove('live', 'error');
+    if (kind) statusEl.classList.add(kind);
+    statusText.textContent = text;
+  }
+
+  function showOverlay(title, text, spinning) {
+    overlay.classList.remove('hidden');
+    overlay.setAttribute('aria-hidden', 'false');
+    overlayTitle.textContent = title;
+    overlayText.textContent = text;
+    spinner.style.display = spinning ? 'block' : 'none';
+  }
+
+  function markLive() {
+    if (live) return;
+    live = true;
+    clearTimeout(firstFrameTimer);
+    firstFrameTimer = null;
+    img.classList.add('ready');
+    overlay.classList.add('hidden');
+    overlay.setAttribute('aria-hidden', 'true');
+    snapshot.classList.remove('disabled');
+    snapshot.setAttribute('aria-disabled', 'false');
+    setStatus('live', 'В эфире');
+  }
+
+  function connect() {
+    clearTimeout(reconnectTimer);
+    clearTimeout(firstFrameTimer);
+    reconnectTimer = null;
+    live = false;
+    connectedAt = Date.now();
+    img.classList.remove('ready');
+    snapshot.classList.add('disabled');
+    snapshot.setAttribute('aria-disabled', 'true');
+    chipSize.textContent = '';
+    chipFps.textContent = '';
+    setStatus('', 'Подключение…');
+    showOverlay('Подключаемся к камере…', 'Изображение появится через несколько секунд.', true);
+    img.src = '/stream?t=' + Date.now();
+
+    // Firefox may not fire "load" for a multipart image, so also check /status.
+    firstFrameTimer = setTimeout(function () {
+      if (!live) scheduleReconnect();
+    }, 10000);
+  }
+
+  function scheduleReconnect() {
+    if (live && img.classList.contains('ready')) {
+      img.classList.remove('ready');
+    }
+    live = false;
+    clearTimeout(firstFrameTimer);
+    firstFrameTimer = null;
+    connectedAt = 0;
+    snapshot.classList.add('disabled');
+    snapshot.setAttribute('aria-disabled', 'true');
+    if (reconnectTimer !== null) return;
+    setStatus('error', 'Нет потока');
+    showOverlay(
+      'Трансляция недоступна',
+      'Проверьте, что приложение на телефоне запущено и устройства в одной сети.',
+      false
+    );
+    reconnectTimer = setTimeout(function () {
+      reconnectTimer = null;
+      connect();
+    }, 1500);
+  }
+
+  img.addEventListener('load', markLive);
+  img.addEventListener('error', function () {
+    img.classList.remove('ready');
+    if (connectedAt !== 0) scheduleReconnect();
+  });
+  reconnectBtn.addEventListener('click', connect);
+
+  async function pollStatus() {
+    try {
+      const response = await fetch('/status', { cache: 'no-store' });
+      if (!response.ok) throw new Error('status ' + response.status);
+      const data = await response.json();
+
+      if (data.width > 0 && data.height > 0) {
+        chipSize.textContent = data.width + '×' + data.height;
+        chipFps.textContent = data.fps + ' кадр/с';
+      }
+      snapshot.href = '/snapshot.jpg?t=' + Date.now();
+
+      if (reconnectTimer === null && connectedAt !== 0 &&
+          Date.now() - connectedAt > 800 && data.width > 0 && data.frames > 0) {
+        markLive();
+      }
+    } catch (error) {
+      if (connectedAt !== 0 || live) scheduleReconnect();
+    }
+  }
+
+  snapshot.addEventListener('click', function (event) {
+    if (snapshot.classList.contains('disabled')) {
+      event.preventDefault();
+      return;
+    }
+    snapshot.href = '/snapshot.jpg?t=' + Date.now();
+  });
+
+  fullscreenBtn.addEventListener('click', async function () {
+    try {
+      if (!document.fullscreenElement) {
+        await stage.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch (error) {
+      // Fullscreen can be blocked by the browser or by the device policy.
+    }
+  });
+  document.addEventListener('fullscreenchange', function () {
+    fullscreenBtn.textContent = document.fullscreenElement ? 'Выйти из полного экрана' : 'Во весь экран';
+  });
+
+  connect();
+  pollStatus();
+  setInterval(pollStatus, 1000);
+})();
+</script>
+</body>
+</html>

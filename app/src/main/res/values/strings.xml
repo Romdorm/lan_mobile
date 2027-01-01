@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LAN Tools</string>
+    <string name="header_subtitle">Камера и файлы в локальной сети</string>
+
+    <!-- Status pill -->
+    <string name="status_idle">Остановлено</string>
+    <string name="status_starting">Запуск…</string>
+    <string name="status_streaming">В эфире</string>
+    <string name="status_error">Ошибка</string>
+    <string name="status_no_permission">Нет доступа</string>
+
+    <!-- Preview overlay -->
+    <string name="preview_off_title">Камера выключена</string>
+    <string name="preview_off_subtitle">Нажмите «Запустить трансляцию».</string>
+    <string name="preview_no_permission_title">Нужен доступ к камере</string>
+    <string name="preview_no_permission_subtitle">Разрешите доступ, чтобы начать трансляцию.</string>
+    <string name="preview_starting_title">Запуск камеры…</string>
+    <string name="preview_starting_subtitle">Это займёт несколько секунд.</string>
+    <string name="preview_error_title">Не удалось запустить</string>
+    <string name="preview_error_fallback">Проверьте камеру и повторите попытку.</string>
+    <string name="metrics_format">%1$d×%2$d · %3$d кадр/с</string>
+    <string name="clients_format">Получателей: %1$d</string>
+
+    <!-- Address card -->
+    <string name="address_label">Адрес в локальной сети</string>
+    <string name="url_placeholder">—</string>
+    <string name="url_no_network">Нет сети</string>
+    <string name="url_hint_idle">Адрес появится после запуска трансляции.</string>
+    <string name="url_hint_no_permission">Сначала разрешите приложению доступ к камере.</string>
+    <string name="url_hint_no_network">Подключите телефон к Wi-Fi или включите точку доступа.</string>
+    <string name="url_hint_error">Трансляция не запущена. Нажмите «Повторить запуск».</string>
+    <string name="url_hint_active">Откройте адрес в браузере или скопируйте его.</string>
+    <string name="extra_urls_format">Другие адреса:\n%1$s</string>
+    <string name="copy_address">Скопировать</string>
+    <string name="open_in_browser">Открыть</string>
+    <string name="clipboard_label">Адрес трансляции</string>
+    <string name="address_copied">Адрес скопирован</string>
+    <string name="browser_not_found">Не удалось открыть браузер</string>
+    <string name="settings_not_found">Не удалось открыть настройки</string>
+
+    <!-- Other apps -->
+    <string name="other_apps_title">OBS и Discord</string>
+    <string name="other_apps_hint">Android не может напрямую открыть эту камеру в другом приложении. Для Discord, Zoom и других программ на компьютере используйте OBS: добавьте адрес ниже как источник «Браузер», включите виртуальную камеру OBS и выберите «OBS Virtual Camera».</string>
+    <string name="copy_embed_url">Скопировать адрес для OBS</string>
+    <string name="embed_clipboard_label">Адрес для OBS</string>
+    <string name="embed_address_copied">Адрес для OBS скопирован</string>
+
+    <!-- Controls -->
+    <string name="quality_title">Качество потока</string>
+    <string name="quality_sd">480p</string>
+    <string name="quality_hd">720p</string>
+    <string name="quality_max">Максимум</string>
+    <string name="quality_max_hint">Лучшее разрешение до 1080p и максимальная частота кадров до 60, доступные камере. Реальная частота зависит от нагрузки на телефон.</string>
+    <string name="camera_back_button">Камера: задняя</string>
+    <string name="camera_front_button">Камера: передняя</string>
+    <string name="start_stream">Запустить трансляцию</string>
+    <string name="stop_stream">Остановить</string>
+    <string name="retry_stream">Повторить запуск</string>
+    <string name="grant_camera">Разрешить камеру</string>
+    <string name="footer_privacy">Пока идёт трансляция, приложение работает в фоне. Любой в вашей локальной сети может открыть поток.</string>
+
+    <!-- Service errors -->
+    <string name="error_no_camera_permission">Нет доступа к камере.</string>
+    <string name="error_start_failed">Не удалось запустить трансляцию: %1$s</string>
+    <string name="error_foreground_failed">Не удалось включить фоновую работу: %1$s</string>
+    <string name="error_camera_failed">Не удалось открыть камеру: %1$s</string>
+    <string name="error_camera_unavailable">выбранная камера недоступна</string>
+    <string name="error_unknown">неизвестная ошибка</string>
+
+    <!-- Notification -->
+    <string name="notification_channel_name">Трансляция камеры</string>
+    <string name="notification_channel_description">Уведомление о работающей камере</string>
+    <string name="notification_title">Камера транслируется</string>
+    <string name="notification_text_url">Адрес: %1$s</string>
+    <string name="notification_text_waiting">Ожидание подключения к сети…</string>
+</resources>
