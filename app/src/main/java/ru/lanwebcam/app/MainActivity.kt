@@ -31,6 +31,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -625,16 +627,8 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
             val prefix = ip.substringBeforeLast(".")
-            val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
-            val sem = Semaphore(64)
-            var result: String? = null
-            result = scanOnePort(prefix, ip, 8080, 150, sem, cancelled)
-            if (result == null && !cancelled.get()) {
-                for (port in 8081..8090) {
-                    result = scanOnePort(prefix, ip, port, 150, sem, cancelled)
-                    if (result != null) break
-                }
-            }
+            val result = (listOf(8080) + (8081..8090).toList())
+                .firstNotNullOfOrNull { port -> scanPort(prefix, ip, port) }
             withContext(Dispatchers.Main) {
                 if (result != null) {
                     binding.etServerUrl.setText(result)
@@ -646,48 +640,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun scanOnePort(
-        prefix: String,
-        ownIp: String,
-        port: Int,
-        timeout: Int,
-        sem: Semaphore,
-        cancelled: java.util.concurrent.atomic.AtomicBoolean,
-    ): String? = kotlinx.coroutines.coroutineScope {
-        val jobs = (1..254).map { i ->
-            async {
-                if (cancelled.get()) return@async null
-                val target = "$prefix.$i"
-                if (target == ownIp) return@async null
-                sem.withPermit {
-                    if (cancelled.get()) return@withPermit null
-                    try {
-                        val conn = URL("http://$target:$port/status").openConnection() as HttpURLConnection
-                        conn.connectTimeout = timeout
-                        conn.readTimeout = timeout
-                        if (conn.responseCode == 200) {
-                            val text = conn.inputStream.bufferedReader().use { it.readText() }
-                            if (text.contains("\"state\"") || text.contains("\"port\"")) {
-                                cancelled.set(true)
-                                "http://$target:$port"
-                            } else null
-                        } else null
-                    } catch (e: Exception) {
-                        null
+    private suspend fun scanPort(prefix: String, ownIp: String, port: Int): String? =
+        kotlinx.coroutines.coroutineScope {
+            val deferred = CompletableDeferred<String?>()
+            val sem = Semaphore(64)
+            val jobs = (1..254).map { i ->
+                async(Dispatchers.IO) {
+                    val target = "$prefix.$i"
+                    if (target == ownIp) return@async
+                    sem.withPermit {
+                        try {
+                            val conn = URL("http://$target:$port/status").openConnection() as HttpURLConnection
+                            conn.connectTimeout = 150
+                            conn.readTimeout = 150
+                            if (conn.responseCode == 200) {
+                                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                                if (text.contains("\"state\"") || text.contains("\"port\"")) {
+                                    if (!deferred.isCompleted) deferred.complete("http://$target:$port")
+                                }
+                            }
+                        } catch (e: Exception) {
+                        }
                     }
                 }
             }
+            val result = withTimeoutOrNull(2000) { deferred.await() }
+            jobs.forEach { it.cancel() }
+            result
         }
-        for (j in jobs) {
-            val r = j.await()
-            if (r != null) {
-                cancelled.set(true)
-                jobs.forEach { it.cancel() }
-                return@coroutineScope r
-            }
-        }
-        null
-    }
 
     override fun onBackPressed() {
         if (binding.filesPanel.visibility == View.VISIBLE && binding.webView.canGoBack()) {
