@@ -19,6 +19,13 @@ import android.provider.Settings
 import android.view.Surface
 import android.view.View
 import android.app.DownloadManager
+import java.net.URL
+import java.net.HttpURLConnection
+import org.json.JSONObject
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -95,6 +102,7 @@ class MainActivity : AppCompatActivity() {
 
         setupListeners()
         setupFilesTab()
+        checkForUpdate()
 
         cameraPermissionGranted = hasCameraPermission()
         WebcamStateHolder.setIdleSettings(
@@ -566,6 +574,93 @@ class MainActivity : AppCompatActivity() {
             binding.webView.goBack()
         } else {
             super.onBackPressed()
+        }
+    }
+
+    private fun checkForUpdate() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val conn = URL("https://api.github.com/repos/Romdorm/lan_mobile/releases/latest").openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                if (conn.responseCode != 200) return@launch
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(text)
+                val tagName = json.optString("tag_name").trim().trimStart('v', 'V')
+                val assets = json.optJSONArray("assets")
+                var apkUrl: String? = null
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        if (a.optString("name").endsWith(".apk")) {
+                            apkUrl = a.optString("browser_download_url")
+                            break
+                        }
+                    }
+                }
+                if (apkUrl == null || !isNewer(tagName, BuildConfig.VERSION_NAME)) return@launch
+                withContext(Dispatchers.Main) { showUpdateDialog(tagName, apkUrl) }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun isNewer(remote: String, current: String): Boolean {
+        val r = remote.split(".").map { it.toIntOrNull() ?: 0 }
+        val c = current.split(".").map { it.toIntOrNull() ?: 0 }
+        val n = maxOf(r.size, c.size)
+        for (i in 0 until n) {
+            val rv = r.getOrElse(i) { 0 }
+            val cv = c.getOrElse(i) { 0 }
+            if (rv != cv) return rv > cv
+        }
+        return false
+    }
+
+    private fun showUpdateDialog(version: String, apkUrl: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Доступно обновление")
+            .setMessage("Версия $version. Скачать и установить?")
+            .setPositiveButton("Обновить") { _, _ -> downloadAndInstall(apkUrl) }
+            .setNegativeButton("Позже", null)
+            .show()
+    }
+
+    private fun downloadAndInstall(apkUrl: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val dir = getExternalFilesDir("updates") ?: filesDir
+                dir.mkdirs()
+                val file = java.io.File(dir, "update.apk")
+                if (file.exists()) file.delete()
+                val conn = URL(apkUrl).openConnection() as HttpURLConnection
+                conn.connectTimeout = 15000
+                conn.readTimeout = 30000
+                conn.inputStream.use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+                withContext(Dispatchers.Main) { installApk(file) }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@MainActivity, "Ошибка скачивания: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun installApk(file: java.io.File) {
+        try {
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Не удалось установить: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
