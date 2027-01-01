@@ -1,5 +1,10 @@
 using System;
 using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace LanWebcam.VirtualCamera
@@ -9,6 +14,7 @@ namespace LanWebcam.VirtualCamera
         private readonly VirtualCamEngine _engine = new VirtualCamEngine();
         private TextBox _txtUrl;
         private Button _btnToggle;
+        private Button _btnFind;
         private PictureBox _preview;
         private Label _lblStream;
         private Label _lblCamera;
@@ -72,9 +78,16 @@ namespace LanWebcam.VirtualCamera
 
             _txtUrl = new TextBox();
             _txtUrl.Location = new Point(20, 104);
-            _txtUrl.Size = new Size(390, 26);
+            _txtUrl.Size = new Size(250, 26);
             _txtUrl.KeyDown += OnUrlKeyDown;
             Controls.Add(_txtUrl);
+
+            _btnFind = new Button();
+            _btnFind.Text = "Найти";
+            _btnFind.Location = new Point(280, 102);
+            _btnFind.Size = new Size(130, 30);
+            _btnFind.Click += OnFindClick;
+            Controls.Add(_btnFind);
 
             _btnToggle = new Button();
             _btnToggle.Text = "Запустить";
@@ -157,6 +170,85 @@ namespace LanWebcam.VirtualCamera
             {
                 StartStreaming();
             }
+        }
+
+        private void OnFindClick(object sender, EventArgs e)
+        {
+            _btnFind.Enabled = false;
+            _lblStream.Text = "Поиск устройств...";
+            _lblStream.ForeColor = SystemColors.ControlText;
+            Task.Run(() =>
+            {
+                string found = null;
+                try
+                {
+                    string ownIp = GetLocalIp();
+                    string prefix = ownIp.Substring(0, ownIp.LastIndexOf('.'));
+                    for (int i = 1; i <= 254 && found == null; i++)
+                    {
+                        string target = prefix + "." + i;
+                        if (target == ownIp) continue;
+                        for (int port = 8080; port <= 8090 && found == null; port++)
+                        {
+                            try
+                            {
+                                var request = (HttpWebRequest)WebRequest.Create("http://" + target + ":" + port + "/status");
+                                request.Timeout = 300;
+                                request.ReadWriteTimeout = 300;
+                                using (var response = (HttpWebResponse)request.GetResponse())
+                                using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                                {
+                                    string body = reader.ReadToEnd();
+                                    if (body.Contains("\"state\"") || body.Contains("\"port\""))
+                                    {
+                                        found = "http://" + target + ":" + port;
+                                    }
+                                }
+                            }
+                            catch
+                            {
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                }
+
+                this.Invoke(new Action(() =>
+                {
+                    if (!string.IsNullOrEmpty(found))
+                    {
+                        _txtUrl.Text = found;
+                        _lblStream.Text = "Найдено: " + found;
+                        _lblStream.ForeColor = Color.FromArgb(20, 120, 60);
+                    }
+                    else
+                    {
+                        _lblStream.Text = "Устройства не найдены";
+                        _lblStream.ForeColor = Color.FromArgb(180, 30, 30);
+                    }
+                    _btnFind.Enabled = true;
+                }));
+            });
+        }
+
+        private string GetLocalIp()
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                foreach (var ip in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ip.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                    {
+                        string addr = ip.Address.ToString();
+                        if (!addr.StartsWith("169.254.")) return addr;
+                    }
+                }
+            }
+            return "127.0.0.1";
         }
 
         private void StartStreaming()
