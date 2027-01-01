@@ -17,6 +17,13 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Surface
+import android.view.View
+import android.app.DownloadManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.google.android.material.tabs.TabLayout
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -42,6 +49,13 @@ class MainActivity : AppCompatActivity() {
     private var attachedPreview: Preview? = null
     private var rendering = false
     private var uiStarted = false
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.GetMultipleContents(),
+    ) { uris ->
+        filePathCallback?.onReceiveValue(uris?.toTypedArray())
+        filePathCallback = null
+    }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -80,6 +94,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         setupListeners()
+        setupFilesTab()
 
         cameraPermissionGranted = hasCameraPermission()
         WebcamStateHolder.setIdleSettings(
@@ -207,10 +222,6 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 Toast.makeText(this, R.string.embed_address_copied, Toast.LENGTH_SHORT).show()
             }
-        }
-
-        binding.btnFiles.setOnClickListener {
-            startActivity(Intent(this, FileShareActivity::class.java))
         }
 
         binding.btnOpen.setOnClickListener {
@@ -482,6 +493,80 @@ class MainActivity : AppCompatActivity() {
         binding.btnToggleStream.backgroundTintList = ColorStateList.valueOf(color(backgroundRes))
         binding.btnToggleStream.setTextColor(foreground)
         binding.btnToggleStream.iconTint = ColorStateList.valueOf(foreground)
+    }
+
+    private fun setupFilesTab() {
+        binding.rootScroll.visibility = View.VISIBLE
+        binding.filesPanel.visibility = View.GONE
+
+        binding.tabLayout.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab?) {
+                if (tab?.position == 0) {
+                    binding.rootScroll.visibility = View.VISIBLE
+                    binding.filesPanel.visibility = View.GONE
+                } else {
+                    binding.rootScroll.visibility = View.GONE
+                    binding.filesPanel.visibility = View.VISIBLE
+                }
+            }
+
+            override fun onTabUnselected(tab: TabLayout.Tab?) {}
+            override fun onTabReselected(tab: TabLayout.Tab?) {}
+        })
+
+        binding.webView.settings.javaScriptEnabled = true
+        binding.webView.settings.domStorageEnabled = true
+        binding.webView.webViewClient = WebViewClient()
+        binding.webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                this@MainActivity.filePathCallback = filePathCallback
+                fileChooserLauncher.launch("*/*")
+                return true
+            }
+        }
+        binding.webView.setDownloadListener { url, _, _, _, _ ->
+            try {
+                val request = DownloadManager.Request(Uri.parse(url))
+                request.setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED,
+                )
+                val name = Uri.parse(url).lastPathSegment ?: "file"
+                request.setDestinationInExternalPublicDir(
+                    android.os.Environment.DIRECTORY_DOWNLOADS,
+                    name,
+                )
+                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                dm.enqueue(request)
+                Toast.makeText(this, "Загрузка начата", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "Не удалось скачать: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+        binding.btnOpenUrl.setOnClickListener {
+            val raw = binding.etServerUrl.text.toString().trim()
+            if (raw.isEmpty()) {
+                Toast.makeText(this, "Введите адрес сервера", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val url = if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                raw
+            } else {
+                "http://$raw"
+            }
+            binding.webView.loadUrl(url)
+        }
+    }
+
+    override fun onBackPressed() {
+        if (binding.filesPanel.visibility == View.VISIBLE && binding.webView.canGoBack()) {
+            binding.webView.goBack()
+        } else {
+            super.onBackPressed()
+        }
     }
 
     private fun startWebcam() {
