@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -26,6 +27,10 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -578,6 +583,67 @@ class MainActivity : AppCompatActivity() {
                 "http://$raw"
             }
             binding.webView.loadUrl(url)
+        }
+        binding.btnScan.setOnClickListener {
+            scanForServers()
+        }
+    }
+
+    private fun getWifiIpAddress(): String? {
+        return try {
+            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val ip = wifi.connectionInfo.ipAddress
+            if (ip == 0) null else String.format(
+                "%d.%d.%d.%d",
+                ip and 0xff,
+                (ip shr 8) and 0xff,
+                (ip shr 16) and 0xff,
+                (ip shr 24) and 0xff,
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun scanForServers() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val ip = getWifiIpAddress()
+            if (ip == null) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@MainActivity, "Нет подключения к Wi-Fi", Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
+            val prefix = ip.substringBeforeLast(".")
+            val found = mutableListOf<String>()
+            val sem = Semaphore(32)
+            val jobs = (1..254).map { i ->
+                async {
+                    sem.withPermit {
+                        val target = "$prefix.$i"
+                        try {
+                            val conn = URL("http://$target:8080/status").openConnection() as HttpURLConnection
+                            conn.connectTimeout = 300
+                            conn.readTimeout = 300
+                            if (conn.responseCode == 200) {
+                                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                                if (text.contains("\"state\"") || text.contains("\"port\"")) "http://$target:8080" else null
+                            } else null
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
+                }
+            }
+            jobs.forEach { it.await()?.let { u -> found.add(u) } }
+            withContext(Dispatchers.Main) {
+                if (found.isNotEmpty()) {
+                    binding.etServerUrl.setText(found.first())
+                    Toast.makeText(this@MainActivity, "Найдено серверов: ${found.size}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "Серверы не найдены", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
