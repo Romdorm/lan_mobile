@@ -593,7 +593,10 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Не удалось скачать: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
-        getLastServerUrl()?.let { binding.etServerUrl.setText(it) }
+        getLastServerUrl()?.let { url ->
+            binding.etServerUrl.setText(url)
+            binding.webView.loadUrl(url)
+        }
 
         binding.btnOpenUrl.setOnClickListener {
             val raw = binding.etServerUrl.text.toString().trim()

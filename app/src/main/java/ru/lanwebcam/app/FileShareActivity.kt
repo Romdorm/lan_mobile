@@ -75,13 +75,27 @@ class FileShareActivity : AppCompatActivity() {
                 "http://$raw"
             }
             binding.webView.loadUrl(url)
+            saveLastServerUrl(url)
         }
 
         val initial = intent.getStringExtra(EXTRA_URL)
         if (!initial.isNullOrBlank()) {
             binding.etServerUrl.setText(initial)
             binding.webView.loadUrl(initial)
+            saveLastServerUrl(initial)
+        } else {
+            getLastServerUrl()?.let { url ->
+                binding.etServerUrl.setText(url)
+                binding.webView.loadUrl(url)
+            }
         }
+    }
+
+    private fun getLastServerUrl(): String? =
+        getSharedPreferences("files", Context.MODE_PRIVATE).getString("last_url", null)
+
+    private fun saveLastServerUrl(url: String) {
+        getSharedPreferences("files", Context.MODE_PRIVATE).edit().putString("last_url", url).apply()
     }
 
     override fun onBackPressed() {
