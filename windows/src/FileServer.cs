@@ -12,7 +12,7 @@ namespace LanWebcam.VirtualCamera
     public sealed class FileServer : IDisposable
     {
         private readonly string _shareDir;
-        private readonly int _port;
+        private int _port;
         private readonly string _deviceName;
         private TcpListener _listener;
         private Thread _thread;
@@ -81,25 +81,30 @@ namespace LanWebcam.VirtualCamera
 
         public bool Start()
         {
-            try
+            for (int p = _port; p <= _port + 10; p++)
             {
-                _listener = new TcpListener(IPAddress.Any, _port);
-                _listener.Start();
-                _stopped = false;
-                _running = true;
-                _thread = new Thread(RunLoop);
-                _thread.IsBackground = true;
-                _thread.Name = "FileServer";
-                _thread.Start();
-                return true;
+                try
+                {
+                    TcpListener candidate = new TcpListener(IPAddress.Any, p);
+                    candidate.Start();
+                    _listener = candidate;
+                    _port = p;
+                    _stopped = false;
+                    _running = true;
+                    _thread = new Thread(RunLoop);
+                    _thread.IsBackground = true;
+                    _thread.Name = "FileServer";
+                    _thread.Start();
+                    return true;
+                }
+                catch
+                {
+                    try { if (_listener != null) _listener.Stop(); } catch { }
+                    _listener = null;
+                }
             }
-            catch
-            {
-                _running = false;
-                try { if (_listener != null) _listener.Stop(); } catch { }
-                _listener = null;
-                return false;
-            }
+            _running = false;
+            return false;
         }
 
         public void Stop()
