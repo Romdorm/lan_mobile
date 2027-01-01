@@ -180,35 +180,51 @@ namespace LanWebcam.VirtualCamera
             Task.Run(() =>
             {
                 string found = null;
+                object lockObj = new object();
                 try
                 {
                     string ownIp = GetLocalIp();
                     string prefix = ownIp.Substring(0, ownIp.LastIndexOf('.'));
-                    for (int i = 1; i <= 254 && found == null; i++)
+                    var cts = new System.Threading.CancellationTokenSource();
+                    try
                     {
-                        string target = prefix + "." + i;
-                        if (target == ownIp) continue;
-                        for (int port = 8080; port <= 8090 && found == null; port++)
+                        Parallel.For(1, 255, new ParallelOptions { MaxDegreeOfParallelism = 64, CancellationToken = cts.Token }, (i, state) =>
                         {
-                            try
+                            if (found != null) { state.Stop(); return; }
+                            string target = prefix + "." + i;
+                            if (target == ownIp) return;
+                            for (int port = 8080; port <= 8090; port++)
                             {
-                                var request = (HttpWebRequest)WebRequest.Create("http://" + target + ":" + port + "/status");
-                                request.Timeout = 300;
-                                request.ReadWriteTimeout = 300;
-                                using (var response = (HttpWebResponse)request.GetResponse())
-                                using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                                if (found != null) return;
+                                try
                                 {
-                                    string body = reader.ReadToEnd();
-                                    if (body.Contains("\"state\"") || body.Contains("\"port\""))
+                                    var request = (HttpWebRequest)WebRequest.Create("http://" + target + ":" + port + "/status");
+                                    request.Timeout = 300;
+                                    request.ReadWriteTimeout = 300;
+                                    using (var response = (HttpWebResponse)request.GetResponse())
+                                    using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                                     {
-                                        found = "http://" + target + ":" + port;
+                                        string body = reader.ReadToEnd();
+                                        if (body.Contains("\"state\"") || body.Contains("\"port\""))
+                                        {
+                                            lock (lockObj)
+                                            {
+                                                if (found == null) found = "http://" + target + ":" + port;
+                                            }
+                                            cts.Cancel();
+                                            state.Stop();
+                                            return;
+                                        }
                                     }
                                 }
+                                catch
+                                {
+                                }
                             }
-                            catch
-                            {
-                            }
-                        }
+                        });
+                    }
+                    catch (OperationCanceledException)
+                    {
                     }
                 }
                 catch
