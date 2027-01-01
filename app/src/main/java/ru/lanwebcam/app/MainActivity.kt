@@ -571,6 +571,8 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Не удалось скачать: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
+        getLastServerUrl()?.let { binding.etServerUrl.setText(it) }
+
         binding.btnOpenUrl.setOnClickListener {
             val raw = binding.etServerUrl.text.toString().trim()
             if (raw.isEmpty()) {
@@ -583,6 +585,7 @@ class MainActivity : AppCompatActivity() {
                 "http://$raw"
             }
             binding.webView.loadUrl(url)
+            saveLastServerUrl(url)
         }
         binding.btnScan.setOnClickListener {
             scanForServers()
@@ -603,6 +606,13 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             null
         }
+    }
+
+    private fun getLastServerUrl(): String? =
+        getSharedPreferences("files", Context.MODE_PRIVATE).getString("last_url", null)
+
+    private fun saveLastServerUrl(url: String) {
+        getSharedPreferences("files", Context.MODE_PRIVATE).edit().putString("last_url", url).apply()
     }
 
     private fun scanForServers() {
