@@ -617,20 +617,22 @@ class MainActivity : AppCompatActivity() {
             val prefix = ip.substringBeforeLast(".")
             val found = mutableListOf<String>()
             val sem = Semaphore(32)
-            val jobs = (1..254).map { i ->
-                async {
-                    sem.withPermit {
-                        val target = "$prefix.$i"
-                        try {
-                            val conn = URL("http://$target:8080/status").openConnection() as HttpURLConnection
-                            conn.connectTimeout = 300
-                            conn.readTimeout = 300
-                            if (conn.responseCode == 200) {
-                                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                                if (text.contains("\"state\"") || text.contains("\"port\"")) "http://$target:8080" else null
-                            } else null
-                        } catch (e: Exception) {
-                            null
+            val jobs = (1..254).flatMap { i ->
+                val target = "$prefix.$i"
+                if (target == ip) emptyList() else (8080..8090).map { port ->
+                    async {
+                        sem.withPermit {
+                            try {
+                                val conn = URL("http://$target:$port/status").openConnection() as HttpURLConnection
+                                conn.connectTimeout = 300
+                                conn.readTimeout = 300
+                                if (conn.responseCode == 200) {
+                                    val text = conn.inputStream.bufferedReader().use { it.readText() }
+                                    if (text.contains("\"state\"") || text.contains("\"port\"")) "http://$target:$port" else null
+                                } else null
+                            } catch (e: Exception) {
+                                null
+                            }
                         }
                     }
                 }
