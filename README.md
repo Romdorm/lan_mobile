@@ -1,16 +1,23 @@
-# LAN Tools (Android)
+# LAN Tools (Android + Windows)
 
 Приложение для Android: трансляция камеры по локальной сети и передача файлов.
+Программа для Windows: вкладки «Файлы» и «Камера».
 
-## Сборка
-
+## Сборка Android
 ```
 ./gradlew assembleDebug
 ```
-
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Функции
+## Сборка Windows
+```
+cd windows
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+Результат: `dist/LanTools-Windows/LanTools.exe`.
 
+## Функции
 - Трансляция камеры (MJPEG) для Windows-приложения LAN Tools.
-- Кнопка «Передача файлов» открывает экран с WebView для обмена файлами с Windows-сервером.
+- Передача файлов через встроенную вкладку «Файлы» (WebView).
+- Автообновление приложения из GitHub Releases.
+- Автопоиск устройств в локальной сети.

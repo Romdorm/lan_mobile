@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LAN Share — передача файлов</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --bg: #0f1420; --card: #182033; --card2: #1f2940; --line: #2c3a57;
+    --text: #e8eefc; --muted: #94a3c0; --accent: #4c8dff; --accent2: #2f6fe0;
+    --ok: #34c98a; --danger: #ff6b6b;
+  }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .logo {
+    width: 42px; height: 42px; border-radius: 12px; flex: none;
+    background: linear-gradient(135deg, var(--accent), #9b5cff);
+    display: grid; place-items: center; font-size: 22px;
+  }
+  h1 { font-size: 20px; margin: 0; }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 16px; padding: 16px; margin-bottom: 16px;
+  }
+  .card h2 { font-size: 15px; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
+  .addrs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .addr {
+    background: var(--card2); border: 1px solid var(--line); color: var(--text);
+    padding: 7px 12px; border-radius: 10px; font: 500 14px/1.2 ui-monospace, Consolas, monospace;
+    cursor: pointer; user-select: all;
+  }
+  .addr:hover { border-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+  .drop {
+    border: 2px dashed var(--line); border-radius: 16px; padding: 26px 16px;
+    text-align: center; transition: .15s; background: var(--card);
+  }
+  .drop.over { border-color: var(--accent); background: #1a2742; }
+  .drop .big { font-size: 34px; margin-bottom: 6px; }
+  .drop p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  button {
+    font: inherit; border: 0; border-radius: 12px; cursor: pointer;
+    padding: 12px 18px; font-weight: 600; color: #fff; background: var(--accent);
+  }
+  button:hover { background: var(--accent2); }
+  button:disabled { opacity: .5; cursor: default; }
+  .ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 8px 12px; font-weight: 500; }
+  .ghost:hover { background: var(--card2); color: var(--text); }
+  .queue { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .qitem { background: var(--card2); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+  .qrow { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+  .qname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qstate { color: var(--muted); flex: none; font-size: 13px; }
+  .qstate.ok { color: var(--ok); }
+  .qstate.err { color: var(--danger); }
+  .bar { height: 6px; background: #121a2b; border-radius: 99px; margin-top: 8px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .1s; }
+  .bar.ok > div { background: var(--ok); }
+  .bar.err > div { background: var(--danger); }
+  .files { display: flex; flex-direction: column; gap: 8px; }
+  .file {
+    display: flex; align-items: center; gap: 12px;
+    background: var(--card2); border-radius: 12px; padding: 10px 12px;
+  }
+  .ficon { font-size: 24px; flex: none; width: 32px; text-align: center; }
+  .fmeta { flex: 1; min-width: 0; }
+  .fname { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fsub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .fbtns { display: flex; gap: 8px; flex: none; }
+  .fbtns a {
+    text-decoration: none; background: var(--accent); color: #fff;
+    border-radius: 10px; padding: 9px 14px; font-weight: 600; font-size: 14px; white-space: nowrap;
+  }
+  .fbtns a:hover { background: var(--accent2); }
+  .del {
+    background: transparent; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 11px; font-size: 14px;
+  }
+  .del:hover { color: var(--danger); border-color: var(--danger); background: transparent; }
+  .empty { color: var(--muted); text-align: center; font-size: 14px; padding: 18px 0 6px; }
+  .total { color: var(--muted); font-size: 13px; margin-left: auto; font-weight: 400; }
+  .headrow { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+  .headrow h2 { margin: 0; }
+  .toast {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%) translateY(80px);
+    background: #24324e; border: 1px solid var(--line); color: var(--text);
+    padding: 10px 16px; border-radius: 12px; font-size: 14px; transition: .2s;
+    opacity: 0; pointer-events: none; max-width: 90vw;
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+  @media (max-width: 520px) {
+    .wrap { padding: 14px 12px 40px; }
+    .fbtns a { padding: 9px 12px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">⇄</div>
+    <div>
+      <h1>LAN Share</h1>
+      <p>Передача файлов в локальной сети между компьютером и телефоном</p>
+    </div>
+  </header>
+
+  <div class="card">
+    <h2>Адрес для других устройств</h2>
+    <div class="addrs" id="addrs"><span class="hint">Загрузка…</span></div>
+    <p class="hint">Подключите телефон к той же сети Wi‑Fi. Откройте этот адрес в браузере Android.</p>
+  </div>
+
+  <div class="drop" id="drop">
+    <div class="big">📤</div>
+    <p>Перетащите файлы сюда или выберите их на устройстве</p>
+    <button id="pick">Выбрать файлы</button>
+    <input id="input" type="file" multiple hidden>
+    <div class="queue" id="queue"></div>
+  </div>
+
+  <div class="card">
+    <div class="headrow">
+      <h2>Файлы в общей папке</h2>
+      <span class="total" id="total"></span>
+      <button class="ghost" id="refresh" style="margin-left:8px">Обновить</button>
+    </div>
+    <div class="files" id="files"><div class="empty">Загрузка…</div></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const filesEl = $("files"), queueEl = $("queue"), toastEl = $("toast");
+
+function fmtSize(n) {
+  if (n < 1024) return n + " Б";
+  const units = ["КБ", "МБ", "ГБ", "ТБ"];
+  let v = n / 1024, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2) + " " + units[i];
+}
+function fmtDate(ms) {
+  return new Date(ms).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+function iconFor(name) {
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  if (["jpg","jpeg","png","gif","webp","bmp","svg","heic"].includes(ext)) return "🖼️";
+  if (["mp4","mkv","mov","avi","webm","3gp"].includes(ext)) return "🎬";
+  if (["mp3","wav","flac","ogg","m4a","aac"].includes(ext)) return "🎵";
+  if (["zip","rar","7z","tar","gz"].includes(ext)) return "🗜️";
+  if (["pdf","doc","docx","xls","xlsx","txt","rtf"].includes(ext)) return "📄";
+  if (["apk","exe","msi"].includes(ext)) return "📦";
+  return "📁";
+}
+let toastTimer;
+function toast(text) {
+  toastEl.textContent = text;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2400);
+}
+
+async function loadInfo() {
+  try {
+    const info = await (await fetch("/api/info")).json();
+    const box = $("addrs");
+    box.innerHTML = "";
+    if (!info.urls.length) {
+      box.innerHTML = '<span class="hint">Адрес не найден. Проверьте подключение к сети.</span>';
+      return;
+    }
+    for (const u of info.urls) {
+      const b = document.createElement("button");
+      b.className = "addr";
+      b.textContent = u;
+      b.title = "Нажмите, чтобы скопировать";
+      b.onclick = async () => {
+        try { await navigator.clipboard.writeText(u); toast("Адрес скопирован"); }
+        catch { toast(u); }
+      };
+      box.appendChild(b);
+    }
+  } catch {
+    $("addrs").innerHTML = '<span class="hint">Не удалось получить адрес</span>';
+  }
+}
+
+async function loadFiles() {
+  try {
+    const data = await (await fetch("/api/files")).json();
+    renderFiles(data.files);
+  } catch {
+    filesEl.innerHTML = '<div class="empty">Нет связи с компьютером. Проверьте сеть.</div>';
+  }
+}
+
+function renderFiles(files) {
+  if (!files.length) {
+    filesEl.innerHTML = '<div class="empty">Пока пусто. Отправьте первый файл.</div>';
+    $("total").textContent = "";
+    return;
+  }
+  const total = files.reduce((s, f) => s + f.size, 0);
+  $("total").textContent = files.length + " шт. · " + fmtSize(total);
+  filesEl.innerHTML = "";
+  for (const f of files) {
+    const row = document.createElement("div");
+    row.className = "file";
+
+    const icon = document.createElement("div");
+    icon.className = "ficon";
+    icon.textContent = iconFor(f.name);
+
+    const meta = document.createElement("div");
+    meta.className = "fmeta";
+    const nm = document.createElement("div");
+    nm.className = "fname";
+    nm.textContent = f.name;
+    nm.title = f.name;
+    const sub = document.createElement("div");
+    sub.className = "fsub";
+    sub.textContent = fmtSize(f.size) + " · " + fmtDate(f.mtime);
+    meta.append(nm, sub);
+
+    const btns = document.createElement("div");
+    btns.className = "fbtns";
+    const a = document.createElement("a");
+    a.href = "/files/" + encodeURIComponent(f.name);
+    a.textContent = "Скачать";
+    a.setAttribute("download", f.name);
+    const del = document.createElement("button");
+    del.className = "del";
+    del.textContent = "✕";
+    del.title = "Удалить";
+    del.onclick = async () => {
+      if (!confirm("Удалить файл «" + f.name + "»?")) return;
+      const r = await fetch("/api/files/" + encodeURIComponent(f.name), { method: "DELETE" });
+      if (r.ok) { toast("Файл удалён"); loadFiles(); }
+      else toast("Не удалось удалить файл");
+    };
+    btns.append(a, del);
+
+    row.append(icon, meta, btns);
+    filesEl.appendChild(row);
+  }
+}
+
+function uploadOne(file) {
+  return new Promise((resolve) => {
+    const item = document.createElement("div");
+    item.className = "qitem";
+    item.innerHTML = '<div class="qrow"><span class="qname"></span><span class="qstate">0%</span></div><div class="bar"><div></div></div>';
+    item.querySelector(".qname").textContent = file.name;
+    queueEl.appendChild(item);
+    const state = item.querySelector(".qstate");
+    const bar = item.querySelector(".bar");
+    const fill = bar.firstElementChild;
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", "/api/upload?name=" + encodeURIComponent(file.name));
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const p = Math.round((e.loaded / e.total) * 100);
+      fill.style.width = p + "%";
+      state.textContent = p + "%";
+    };
+    xhr.onload = () => {
+      let res = null;
+      try { res = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status === 200 && res && res.ok) {
+        fill.style.width = "100%";
+        bar.classList.add("ok");
+        state.classList.add("ok");
+        state.textContent = "Готово · " + fmtSize(file.size);
+        setTimeout(() => item.remove(), 4000);
+        resolve(true);
+      } else {
+        bar.classList.add("err");
+        state.classList.add("err");
+        state.textContent = (res && res.error) || "Ошибка";
+        resolve(false);
+      }
+    };
+    xhr.onerror = () => {
+      bar.classList.add("err");
+      state.classList.add("err");
+      state.textContent = "Ошибка сети";
+      resolve(false);
+    };
+    xhr.send(file);
+  });
+}
+
+let busy = false;
+async function uploadFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  if (busy) { toast("Дождитесь окончания текущей загрузки"); return; }
+  busy = true;
+  $("pick").disabled = true;
+  let ok = 0;
+  for (const f of files) {
+    if (await uploadOne(f)) ok++;
+  }
+  busy = false;
+  $("pick").disabled = false;
+  await loadFiles();
+  if (ok === files.length) toast(ok === 1 ? "Файл отправлен" : "Отправлено файлов: " + ok);
+  else toast("Отправлено " + ok + " из " + files.length);
+}
+
+$("pick").onclick = () => $("input").click();
+$("input").onchange = (e) => { uploadFiles(e.target.files); e.target.value = ""; };
+$("refresh").onclick = () => { loadFiles(); toast("Список обновлён"); };
+
+const drop = $("drop");
+["dragenter", "dragover"].forEach((ev) =>
+  drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) =>
+  drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => {
+  if (e.dataTransfer && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+});
+
+loadInfo();
+loadFiles();
+setInterval(() => { if (!document.hidden && !busy) loadFiles(); }, 4000);
+</script>
+</body>
+</html>
