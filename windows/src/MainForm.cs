@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using QRCoder;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -376,19 +377,17 @@ namespace LanWebcam.VirtualCamera
             {
                 try
                 {
-                    using (WebClient wc = new WebClient())
+                    using (QRCodeGenerator qrGenerator = new QRCodeGenerator())
+                    using (QRCodeData qrCodeData = qrGenerator.CreateQrCode(url, QRCodeGenerator.ECCLevel.Q))
+                    using (QRCode qrCode = new QRCode(qrCodeData))
                     {
-                        byte[] data = wc.DownloadData("https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=" + Uri.EscapeDataString(url));
-                        using (MemoryStream ms = new MemoryStream(data))
+                        Bitmap img = qrCode.GetGraphic(4);
+                        this.Invoke(new Action(() =>
                         {
-                            Image img = Image.FromStream(ms);
-                            this.Invoke(new Action(() =>
-                            {
-                                Image old = _picQr.Image;
-                                _picQr.Image = img;
-                                if (old != null) old.Dispose();
-                            }));
-                        }
+                            Image old = _picQr.Image;
+                            _picQr.Image = img;
+                            if (old != null) old.Dispose();
+                        }));
                     }
                 }
                 catch

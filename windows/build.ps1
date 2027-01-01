@@ -23,6 +23,7 @@ $arguments = @(
     '/r:System.Windows.Forms.dll',
     '/r:System.Net.dll',
     '/r:System.Web.dll',
+    ('/r:' + (Join-Path $root 'lib\QRCoder.dll')),
     ('/resource:' + $indexHtml + ',LanWebcam.VirtualCamera.index.html'),
     ('/out:' + (Join-Path $outDir 'LanTools.exe'))
 ) + $sources
@@ -30,6 +31,7 @@ $arguments = @(
 & $csc $arguments
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Copy-Item (Join-Path $root 'lib\QRCoder.dll') (Join-Path $outDir 'QRCoder.dll') -Force
 Copy-Item (Join-Path $root 'vendor\UnityCapture\UnityCaptureFilter64.dll') (Join-Path $outDir 'UnityCaptureFilter64.dll') -Force
 Copy-Item (Join-Path $root 'vendor\UnityCapture\LICENSE.txt') (Join-Path $outDir 'LICENSE-UnityCapture.txt') -Force
 Copy-Item (Join-Path $root 'vendor\UnityCapture\SOURCE.txt') (Join-Path $outDir 'SOURCE-UnityCapture.txt') -Force
