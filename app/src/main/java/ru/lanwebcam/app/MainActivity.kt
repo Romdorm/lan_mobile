@@ -625,38 +625,68 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
             val prefix = ip.substringBeforeLast(".")
-            val found = mutableListOf<String>()
-            val sem = Semaphore(32)
-            val jobs = (1..254).flatMap { i ->
-                val target = "$prefix.$i"
-                if (target == ip) emptyList() else (8080..8090).map { port ->
-                    async {
-                        sem.withPermit {
-                            try {
-                                val conn = URL("http://$target:$port/status").openConnection() as HttpURLConnection
-                                conn.connectTimeout = 300
-                                conn.readTimeout = 300
-                                if (conn.responseCode == 200) {
-                                    val text = conn.inputStream.bufferedReader().use { it.readText() }
-                                    if (text.contains("\"state\"") || text.contains("\"port\"")) "http://$target:$port" else null
-                                } else null
-                            } catch (e: Exception) {
-                                null
-                            }
-                        }
-                    }
+            val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+            val sem = Semaphore(64)
+            var result: String? = null
+            result = scanOnePort(prefix, ip, 8080, 150, sem, cancelled)
+            if (result == null && !cancelled.get()) {
+                for (port in 8081..8090) {
+                    result = scanOnePort(prefix, ip, port, 150, sem, cancelled)
+                    if (result != null) break
                 }
             }
-            jobs.forEach { it.await()?.let { u -> found.add(u) } }
             withContext(Dispatchers.Main) {
-                if (found.isNotEmpty()) {
-                    binding.etServerUrl.setText(found.first())
-                    Toast.makeText(this@MainActivity, "Найдено серверов: ${found.size}", Toast.LENGTH_SHORT).show()
+                if (result != null) {
+                    binding.etServerUrl.setText(result)
+                    Toast.makeText(this@MainActivity, "Найдено: $result", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(this@MainActivity, "Серверы не найдены", Toast.LENGTH_SHORT).show()
                 }
             }
         }
+    }
+
+    private suspend fun scanOnePort(
+        prefix: String,
+        ownIp: String,
+        port: Int,
+        timeout: Int,
+        sem: Semaphore,
+        cancelled: java.util.concurrent.atomic.AtomicBoolean,
+    ): String? = kotlinx.coroutines.coroutineScope {
+        val jobs = (1..254).map { i ->
+            async {
+                if (cancelled.get()) return@async null
+                val target = "$prefix.$i"
+                if (target == ownIp) return@async null
+                sem.withPermit {
+                    if (cancelled.get()) return@withPermit null
+                    try {
+                        val conn = URL("http://$target:$port/status").openConnection() as HttpURLConnection
+                        conn.connectTimeout = timeout
+                        conn.readTimeout = timeout
+                        if (conn.responseCode == 200) {
+                            val text = conn.inputStream.bufferedReader().use { it.readText() }
+                            if (text.contains("\"state\"") || text.contains("\"port\"")) {
+                                cancelled.set(true)
+                                "http://$target:$port"
+                            } else null
+                        } else null
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+            }
+        }
+        for (j in jobs) {
+            val r = j.await()
+            if (r != null) {
+                cancelled.set(true)
+                jobs.forEach { it.cancel() }
+                return@coroutineScope r
+            }
+        }
+        null
     }
 
     override fun onBackPressed() {
