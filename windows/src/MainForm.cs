@@ -206,6 +206,13 @@ namespace LanWebcam.VirtualCamera
             _btnCamera.Size = new Size(280, 28);
             _btnCamera.Click += OnCameraButtonClick;
             tab.Controls.Add(_btnCamera);
+
+            Button btnQrCamera = new Button();
+            btnQrCamera.Text = "Показать QR камеры";
+            btnQrCamera.Location = new Point(310, 666);
+            btnQrCamera.Size = new Size(250, 28);
+            btnQrCamera.Click += delegate { ShowCameraQr(); };
+            tab.Controls.Add(btnQrCamera);
         }
 
         private void BuildFilesTab()
@@ -330,6 +337,59 @@ namespace LanWebcam.VirtualCamera
             help.Location = new Point(20, 672);
             help.Size = new Size(540, 40);
             tab.Controls.Add(help);
+        }
+
+        private void ShowCameraQr()
+        {
+            string url = _txtUrl.Text.Trim();
+            if (url.Length == 0)
+            {
+                MessageBox.Show(this, "Введите адрес камеры", "LAN Webcam", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            Form dlg = new Form();
+            dlg.Text = "QR камеры";
+            dlg.Size = new Size(300, 360);
+            dlg.StartPosition = FormStartPosition.CenterParent;
+            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+            dlg.MaximizeBox = false;
+            dlg.MinimizeBox = false;
+
+            PictureBox pb = new PictureBox();
+            pb.Location = new Point(40, 20);
+            pb.Size = new Size(220, 220);
+            pb.BackColor = Color.White;
+            pb.BorderStyle = BorderStyle.FixedSingle;
+            pb.SizeMode = PictureBoxSizeMode.Zoom;
+            dlg.Controls.Add(pb);
+
+            Label lbl = new Label();
+            lbl.Text = url;
+            lbl.Location = new Point(20, 250);
+            lbl.Size = new Size(260, 60);
+            lbl.AutoEllipsis = true;
+            dlg.Controls.Add(lbl);
+
+            try
+            {
+                using (QRCodeGenerator qrGenerator = new QRCodeGenerator())
+                using (QRCodeData qrCodeData = qrGenerator.CreateQrCode(url, QRCodeGenerator.ECCLevel.Q))
+                using (QRCode qrCode = new QRCode(qrCodeData))
+                {
+                    Bitmap img = qrCode.GetGraphic(8);
+                    pb.Image = img;
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось создать QR: " + ex.Message, "LAN Webcam", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                dlg.Dispose();
+                return;
+            }
+
+            dlg.ShowDialog(this);
+            if (pb.Image != null) pb.Image.Dispose();
+            dlg.Dispose();
         }
 
         private void OnDeleteSelectedFile(object sender, EventArgs e)

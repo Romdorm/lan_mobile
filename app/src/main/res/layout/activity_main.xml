@@ -328,6 +328,20 @@
                         android:text="@string/open_in_browser"
                         app:icon="@drawable/ic_open_in_new"
                         app:iconGravity="textStart" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnShowQr"
+                        style="@style/Widget.LanWebcam.Button.Outlined"
+                        android:layout_width="0dp"
+                        android:layout_height="48dp"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:enabled="false"
+                        android:alpha="0.4"
+                        android:maxLines="1"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:text="QR" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -515,6 +529,13 @@
                     android:layout_height="48dp"
                     android:layout_marginStart="8dp"
                     android:text="Открыть" />
+
+                <Button
+                    android:id="@+id/btnScanQr"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="8dp"
+                    android:text="Скан" />
             </LinearLayout>
 
             <WebView

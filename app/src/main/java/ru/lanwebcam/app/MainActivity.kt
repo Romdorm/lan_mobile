@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +32,11 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.google.android.material.tabs.TabLayout
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -74,6 +80,20 @@ class MainActivity : AppCompatActivity() {
     ) { uris ->
         filePathCallback?.onReceiveValue(uris?.toTypedArray())
         filePathCallback = null
+    }
+
+    private val scanLauncher = registerForActivityResult(ScanContract()) { result ->
+        val contents = result.contents
+        if (contents != null) {
+            val url = if (contents.startsWith("http://") || contents.startsWith("https://")) {
+                contents
+            } else {
+                "http://$contents"
+            }
+            binding.etServerUrl.setText(url)
+            binding.webView.loadUrl(url)
+            saveLastServerUrl(url)
+        }
     }
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -242,6 +262,11 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 Toast.makeText(this, R.string.embed_address_copied, Toast.LENGTH_SHORT).show()
             }
+        }
+
+        binding.btnShowQr.setOnClickListener {
+            val url = WebcamStateHolder.state.value.urls.firstOrNull() ?: return@setOnClickListener
+            showQrDialog(url)
         }
 
         binding.btnOpen.setOnClickListener {
@@ -449,6 +474,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnOpen.alpha = if (hasUrl) 1f else DISABLED_ALPHA
         binding.btnCopyEmbed.isEnabled = hasUrl
         binding.btnCopyEmbed.alpha = if (hasUrl) 1f else DISABLED_ALPHA
+        binding.btnShowQr.isEnabled = hasUrl
+        binding.btnShowQr.alpha = if (hasUrl) 1f else DISABLED_ALPHA
     }
 
     private fun renderControls(
@@ -581,6 +608,10 @@ class MainActivity : AppCompatActivity() {
             }
             binding.webView.loadUrl(url)
             saveLastServerUrl(url)
+        }
+
+        binding.btnScanQr.setOnClickListener {
+            scanLauncher.launch(ScanOptions())
         }
     }
 
@@ -722,6 +753,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun embedAddress(baseUrl: String): String = baseUrl.trimEnd('/') + "/embed"
+
+    private fun showQrDialog(url: String) {
+        try {
+            val writer = QRCodeWriter()
+            val matrix = writer.encode(url, BarcodeFormat.QR_CODE, 512, 512)
+            val w = matrix.width
+            val h = matrix.height
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+            for (x in 0 until w) {
+                for (y in 0 until h) {
+                    bmp.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+                }
+            }
+            val iv = ImageView(this)
+            iv.setImageBitmap(bmp)
+            AlertDialog.Builder(this)
+                .setTitle("QR камеры")
+                .setView(iv)
+                .setPositiveButton("OK", null)
+                .show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Не удалось создать QR: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private fun hasCameraPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
