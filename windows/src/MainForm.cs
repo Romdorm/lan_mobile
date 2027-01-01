@@ -2,7 +2,6 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -19,7 +18,6 @@ namespace LanWebcam.VirtualCamera
         // Camera tab controls
         private TextBox _txtUrl;
         private Button _btnToggle;
-        private Button _btnFind;
         private PictureBox _preview;
         private Label _lblStream;
         private Label _lblCamera;
@@ -28,6 +26,7 @@ namespace LanWebcam.VirtualCamera
         // Files tab controls
         private Label _lblServerStatus;
         private ListBox _lstUrls;
+        private PictureBox _picQr;
         private ListView _lvFiles;
         private Label _lblShareDir;
 
@@ -65,6 +64,7 @@ namespace LanWebcam.VirtualCamera
 
             bool started = _fileServer.Start();
             UpdateFileServerStatus(started);
+            UpdateQrCode();
 
             _timer = new Timer();
             _timer.Interval = 200;
@@ -141,16 +141,9 @@ namespace LanWebcam.VirtualCamera
 
             _txtUrl = new TextBox();
             _txtUrl.Location = new Point(20, 104);
-            _txtUrl.Size = new Size(250, 26);
+            _txtUrl.Size = new Size(390, 26);
             _txtUrl.KeyDown += OnUrlKeyDown;
             tab.Controls.Add(_txtUrl);
-
-            _btnFind = new Button();
-            _btnFind.Text = "Найти";
-            _btnFind.Location = new Point(280, 102);
-            _btnFind.Size = new Size(130, 30);
-            _btnFind.Click += OnFindClick;
-            tab.Controls.Add(_btnFind);
 
             _btnToggle = new Button();
             _btnToggle.Text = "Запустить";
@@ -288,6 +281,14 @@ namespace LanWebcam.VirtualCamera
             };
             tab.Controls.Add(copyBtn);
 
+            _picQr = new PictureBox();
+            _picQr.Location = new Point(440, 200);
+            _picQr.Size = new Size(120, 120);
+            _picQr.BackColor = Color.White;
+            _picQr.BorderStyle = BorderStyle.FixedSingle;
+            _picQr.SizeMode = PictureBoxSizeMode.Zoom;
+            tab.Controls.Add(_picQr);
+
             Label listLabel = new Label();
             listLabel.Text = "Файлы в общей папке:";
             listLabel.AutoSize = false;
@@ -367,6 +368,35 @@ namespace LanWebcam.VirtualCamera
             }
         }
 
+        private void UpdateQrCode()
+        {
+            if (_lstUrls.Items.Count == 0) return;
+            string url = _lstUrls.Items[0].ToString();
+            Task.Run(() =>
+            {
+                try
+                {
+                    using (WebClient wc = new WebClient())
+                    {
+                        byte[] data = wc.DownloadData("https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=" + Uri.EscapeDataString(url));
+                        using (MemoryStream ms = new MemoryStream(data))
+                        {
+                            Image img = Image.FromStream(ms);
+                            this.Invoke(new Action(() =>
+                            {
+                                Image old = _picQr.Image;
+                                _picQr.Image = img;
+                                if (old != null) old.Dispose();
+                            }));
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            });
+        }
+
         private System.Collections.Generic.List<string> GetUrls()
         {
             System.Collections.Generic.List<string> urls = new System.Collections.Generic.List<string>();
@@ -407,101 +437,6 @@ namespace LanWebcam.VirtualCamera
             int i = 0;
             while (v >= 1024 && i < units.Length - 1) { v /= 1024; i++; }
             return v.ToString("0.##") + " " + units[i];
-        }
-
-        private void OnFindClick(object sender, EventArgs e)
-        {
-            _btnFind.Enabled = false;
-            _lblStream.Text = "Поиск устройств...";
-            _lblStream.ForeColor = SystemColors.ControlText;
-            Task.Run(() =>
-            {
-                string found = null;
-                object lockObj = new object();
-                try
-                {
-                    string ownIp = GetLocalIp();
-                    string prefix = ownIp.Substring(0, ownIp.LastIndexOf('.'));
-                    var cts = new System.Threading.CancellationTokenSource();
-                    try
-                    {
-                        System.Threading.Tasks.Parallel.For(1, 255, new ParallelOptions { MaxDegreeOfParallelism = 64, CancellationToken = cts.Token }, (i, state) =>
-                        {
-                            if (found != null) { state.Stop(); return; }
-                            string target = prefix + "." + i;
-                            if (target == ownIp) return;
-                            for (int port = 8080; port <= 8090; port++)
-                            {
-                                if (found != null) return;
-                                try
-                                {
-                                    var request = (HttpWebRequest)WebRequest.Create("http://" + target + ":" + port + "/status");
-                                    request.Timeout = 300;
-                                    request.ReadWriteTimeout = 300;
-                                    using (var response = (HttpWebResponse)request.GetResponse())
-                                    using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
-                                    {
-                                        string body = reader.ReadToEnd();
-                                        if (body.Contains("\"state\"") || body.Contains("\"port\""))
-                                        {
-                                            lock (lockObj)
-                                            {
-                                                if (found == null) found = "http://" + target + ":" + port;
-                                            }
-                                            cts.Cancel();
-                                            state.Stop();
-                                            return;
-                                        }
-                                    }
-                                }
-                                catch
-                                {
-                                }
-                            }
-                        });
-                    }
-                    catch (OperationCanceledException)
-                    {
-                    }
-                }
-                catch
-                {
-                }
-
-                this.Invoke(new Action(() =>
-                {
-                    if (!string.IsNullOrEmpty(found))
-                    {
-                        _txtUrl.Text = found;
-                        _lblStream.Text = "Найдено: " + found;
-                        _lblStream.ForeColor = Color.FromArgb(20, 120, 60);
-                    }
-                    else
-                    {
-                        _lblStream.Text = "Устройства не найдены";
-                        _lblStream.ForeColor = Color.FromArgb(180, 30, 30);
-                    }
-                    _btnFind.Enabled = true;
-                }));
-            });
-        }
-
-        private string GetLocalIp()
-        {
-            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (ni.OperationalStatus != OperationalStatus.Up) continue;
-                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                foreach (var ip in ni.GetIPProperties().UnicastAddresses)
-                {
-                    if (ip.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
-                    {
-                        string addr = ip.Address.ToString();
-                        if (!addr.StartsWith("169.254.")) return addr;
-                    }
-                }
-            }
-            return "127.0.0.1";
         }
 
         private void OnUrlKeyDown(object sender, KeyEventArgs e)

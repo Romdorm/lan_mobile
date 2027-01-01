@@ -7,7 +7,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.wifi.WifiManager
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -27,12 +26,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.withTimeoutOrNull
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -589,25 +582,6 @@ class MainActivity : AppCompatActivity() {
             binding.webView.loadUrl(url)
             saveLastServerUrl(url)
         }
-        binding.btnScan.setOnClickListener {
-            scanForServers()
-        }
-    }
-
-    private fun getWifiIpAddress(): String? {
-        return try {
-            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val ip = wifi.connectionInfo.ipAddress
-            if (ip == 0) null else String.format(
-                "%d.%d.%d.%d",
-                ip and 0xff,
-                (ip shr 8) and 0xff,
-                (ip shr 16) and 0xff,
-                (ip shr 24) and 0xff,
-            )
-        } catch (e: Exception) {
-            null
-        }
     }
 
     private fun getLastServerUrl(): String? =
@@ -616,58 +590,6 @@ class MainActivity : AppCompatActivity() {
     private fun saveLastServerUrl(url: String) {
         getSharedPreferences("files", Context.MODE_PRIVATE).edit().putString("last_url", url).apply()
     }
-
-    private fun scanForServers() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val ip = getWifiIpAddress()
-            if (ip == null) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, "Нет подключения к Wi-Fi", Toast.LENGTH_SHORT).show()
-                }
-                return@launch
-            }
-            val prefix = ip.substringBeforeLast(".")
-            val result = (listOf(8080) + (8081..8090).toList())
-                .firstNotNullOfOrNull { port -> scanPort(prefix, ip, port) }
-            withContext(Dispatchers.Main) {
-                if (result != null) {
-                    binding.etServerUrl.setText(result)
-                    Toast.makeText(this@MainActivity, "Найдено: $result", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this@MainActivity, "Серверы не найдены", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    private suspend fun scanPort(prefix: String, ownIp: String, port: Int): String? =
-        kotlinx.coroutines.coroutineScope {
-            val deferred = CompletableDeferred<String?>()
-            val sem = Semaphore(64)
-            val jobs = (1..254).map { i ->
-                async(Dispatchers.IO) {
-                    val target = "$prefix.$i"
-                    if (target == ownIp) return@async
-                    sem.withPermit {
-                        try {
-                            val conn = URL("http://$target:$port/status").openConnection() as HttpURLConnection
-                            conn.connectTimeout = 150
-                            conn.readTimeout = 150
-                            if (conn.responseCode == 200) {
-                                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                                if (text.contains("\"state\"") || text.contains("\"port\"")) {
-                                    if (!deferred.isCompleted) deferred.complete("http://$target:$port")
-                                }
-                            }
-                        } catch (e: Exception) {
-                        }
-                    }
-                }
-            }
-            val result = withTimeoutOrNull(2000) { deferred.await() }
-            jobs.forEach { it.cancel() }
-            result
-        }
 
     override fun onBackPressed() {
         if (binding.filesPanel.visibility == View.VISIBLE && binding.webView.canGoBack()) {
