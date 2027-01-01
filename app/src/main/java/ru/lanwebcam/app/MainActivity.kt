@@ -57,6 +57,18 @@ class MainActivity : AppCompatActivity() {
     private var rendering = false
     private var uiStarted = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingInstallFile: java.io.File? = null
+    private val installPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val f = pendingInstallFile
+        pendingInstallFile = null
+        if (f != null && packageManager.canRequestPackageInstalls()) {
+            installApk(f)
+        } else {
+            Toast.makeText(this, "Разрешите установку из неизвестных источников", Toast.LENGTH_LONG).show()
+        }
+    }
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.GetMultipleContents(),
     ) { uris ->
@@ -651,6 +663,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun installApk(file: java.io.File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallFile = file
+            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+            installPermissionLauncher.launch(intent)
+            return
+        }
         try {
             val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_VIEW).apply {
