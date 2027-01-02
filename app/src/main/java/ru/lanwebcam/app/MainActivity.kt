@@ -640,6 +640,7 @@ class MainActivity : AppCompatActivity() {
                 conn = URL("https://api.github.com/repos/Romdorm/lan_mobile/releases/latest").openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.useCaches = false
                 conn.connectTimeout = 10000
                 conn.readTimeout = 10000
                 if (conn.responseCode != 200) return@launch
@@ -689,23 +690,56 @@ class MainActivity : AppCompatActivity() {
 
     private fun downloadAndInstall(apkUrl: String) {
         lifecycleScope.launch(Dispatchers.IO) {
+            var conn: HttpURLConnection? = null
             try {
-                val dir = getExternalFilesDir("updates") ?: filesDir
+                // Internal storage always exists and is covered by the FileProvider paths.
+                val dir = java.io.File(filesDir, "updates")
                 dir.mkdirs()
                 val file = java.io.File(dir, "update.apk")
                 if (file.exists()) file.delete()
-                val conn = URL(apkUrl).openConnection() as HttpURLConnection
+                conn = URL(apkUrl).openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = true
+                conn.useCaches = false
+                conn.setRequestProperty("Accept", "application/octet-stream")
                 conn.connectTimeout = 15000
                 conn.readTimeout = 30000
+                val code = conn.responseCode
+                if (code != HTTP_OK) {
+                    throw java.io.IOException("GitHub ответил $code")
+                }
                 conn.inputStream.use { input ->
                     file.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (!isZipFile(file)) {
+                    file.delete()
+                    throw java.io.IOException("скачанный файл не является APK")
                 }
                 withContext(Dispatchers.Main) { installApk(file) }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@MainActivity, "Ошибка скачивания: ${e.message}", Toast.LENGTH_LONG).show()
                 }
+            } finally {
+                conn?.disconnect()
             }
+        }
+    }
+
+    /** An APK is a ZIP archive, so it starts with the "PK" mark. */
+    private fun isZipFile(file: java.io.File): Boolean {
+        if (!file.isFile || file.length() < 4L) return false
+        return try {
+            java.io.FileInputStream(file).use { input ->
+                val header = ByteArray(4)
+                val read = input.read(header)
+                read == 4 &&
+                    header[0] == 'P'.code.toByte() &&
+                    header[1] == 'K'.code.toByte() &&
+                    header[2] == 3.toByte() &&
+                    header[3] == 4.toByte()
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -823,5 +857,6 @@ class MainActivity : AppCompatActivity() {
         private const val UI_PREFS = "lan_webcam_ui"
         private const val KEY_CAMERA_ASKED = "camera_permission_asked"
         private const val DISABLED_ALPHA = 0.4f
+        private const val HTTP_OK = 200
     }
 }
