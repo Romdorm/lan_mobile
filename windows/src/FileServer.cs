@@ -317,15 +317,17 @@ namespace LanWebcam.VirtualCamera
             }
 
             string clean = CleanName(nameParam);
+            bool hasLength = false;
             int contentLength = 0;
-            if (headers.ContainsKey("Content-Length"))
+            string lengthHeader;
+            if (headers.TryGetValue("Content-Length", out lengthHeader))
             {
-                int.TryParse(headers["Content-Length"], out contentLength);
-            }
-            if (contentLength < 0)
-            {
-                WriteSimple(stream, 413, "Payload Too Large");
-                return;
+                if (!int.TryParse(lengthHeader, out contentLength) || contentLength < 0)
+                {
+                    WriteUploadError(stream, 400, "Bad Content-Length");
+                    return;
+                }
+                hasLength = true;
             }
 
             string tmp = Path.Combine(_shareDir, ".upload-" + Guid.NewGuid().ToString("N") + ".part");
@@ -334,19 +336,10 @@ namespace LanWebcam.VirtualCamera
                 using (FileStream fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
                     byte[] buffer = new byte[64 * 1024];
-                    int remaining = contentLength;
-                    if (contentLength == 0)
+                    if (hasLength)
                     {
-                        // read until close
-                        while (true)
-                        {
-                            int r = stream.Read(buffer, 0, buffer.Length);
-                            if (r <= 0) break;
-                            fs.Write(buffer, 0, r);
-                        }
-                    }
-                    else
-                    {
+                        // Content-Length: 0 is a valid empty file. Do not wait for close.
+                        int remaining = contentLength;
                         while (remaining > 0)
                         {
                             int toRead = Math.Min(buffer.Length, remaining);
@@ -354,6 +347,16 @@ namespace LanWebcam.VirtualCamera
                             if (r <= 0) throw new IOException("Connection closed");
                             fs.Write(buffer, 0, r);
                             remaining -= r;
+                        }
+                    }
+                    else
+                    {
+                        // No Content-Length: read until the client closes the stream.
+                        while (true)
+                        {
+                            int r = stream.Read(buffer, 0, buffer.Length);
+                            if (r <= 0) break;
+                            fs.Write(buffer, 0, r);
                         }
                     }
                 }
@@ -367,11 +370,17 @@ namespace LanWebcam.VirtualCamera
                     ",\"mtime\":" + fi.LastWriteTimeUtc.Subtract(new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds.ToString("F0") + "}}";
                 WriteBytes(stream, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(resp));
             }
-            catch
+            catch (Exception ex)
             {
                 try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-                WriteSimple(stream, 400, "Upload Failed");
+                WriteUploadError(stream, 500, "Upload failed: " + ex.Message);
             }
+        }
+
+        private static void WriteUploadError(NetworkStream stream, int status, string message)
+        {
+            string json = "{\"ok\":false,\"error\":\"" + JsonEscape(message) + "\"}";
+            WriteBytes(stream, status, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json));
         }
 
         private void HandleDownload(NetworkStream stream, string name)
@@ -449,13 +458,39 @@ namespace LanWebcam.VirtualCamera
             }
             name = sb.ToString().Trim();
             while (name.StartsWith(".")) name = name.TrimStart('.');
+            // Windows drops trailing dots and spaces, so remove them here.
+            name = name.TrimEnd('.', ' ');
             if (name.Length == 0) name = "file";
+            if (IsReservedDeviceName(name)) name = "_" + name;
             if (name.Length > 180)
             {
                 string ext = Path.GetExtension(name);
                 name = name.Substring(0, 180 - ext.Length) + ext;
             }
             return name;
+        }
+
+        private static bool IsReservedDeviceName(string name)
+        {
+            string stem = name;
+            int dot = stem.IndexOf('.');
+            if (dot >= 0) stem = stem.Substring(0, dot);
+            stem = stem.TrimEnd(' ');
+            if (string.Equals(stem, "CON", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(stem, "PRN", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(stem, "AUX", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(stem, "NUL", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (stem.Length == 4 &&
+                (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
+                 stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
+                stem[3] >= '1' && stem[3] <= '9')
+            {
+                return true;
+            }
+            return false;
         }
 
         private static string UniqueName(string dir, string name)

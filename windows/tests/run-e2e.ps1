@@ -1,10 +1,30 @@
 $ErrorActionPreference = 'Stop'
 
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $dir = Join-Path $env:TEMP 'lanwebcam-win-e2e'
 $exe = Join-Path $dir 'HeadlessStreamer.exe'
 $log = Join-Path $dir 'streamer.log'
 $err = Join-Path $dir 'streamer.err.log'
-$ffmpeg = 'C:\Users\Romdorm\.config\freebuff-desktop\runtimes\ffmpeg\b6.1.1\win32-x64\ffmpeg.exe'
+
+$ffmpeg = $env:FFMPEG
+if (-not $ffmpeg -or -not (Test-Path $ffmpeg)) {
+    $command = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    if ($command) {
+        $ffmpeg = $command.Source
+    } else {
+        $fallback = 'C:\Users\Romdorm\.config\freebuff-desktop\runtimes\ffmpeg\b6.1.1\win32-x64\ffmpeg.exe'
+        if (Test-Path $fallback) { $ffmpeg = $fallback }
+    }
+}
+if (-not $ffmpeg -or -not (Test-Path $ffmpeg)) {
+    Write-Host 'ffmpeg not found. Install ffmpeg in PATH or set the FFMPEG environment variable.'
+    exit 1
+}
+
+if (-not (Test-Path $exe)) {
+    & (Join-Path $root 'tests\build-headless.ps1')
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 
 Get-ChildItem $dir -Filter 'e2e*.png' -ErrorAction SilentlyContinue | Remove-Item -Force
 

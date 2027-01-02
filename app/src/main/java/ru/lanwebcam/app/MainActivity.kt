@@ -635,8 +635,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkForUpdate() {
         lifecycleScope.launch(Dispatchers.IO) {
+            var conn: HttpURLConnection? = null
             try {
-                val conn = URL("https://api.github.com/repos/Romdorm/lan_mobile/releases/latest").openConnection() as HttpURLConnection
+                conn = URL("https://api.github.com/repos/Romdorm/lan_mobile/releases/latest").openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.setRequestProperty("Accept", "application/vnd.github+json")
                 conn.connectTimeout = 10000
@@ -659,6 +660,8 @@ class MainActivity : AppCompatActivity() {
                 if (apkUrl == null || !isNewer(tagName, BuildConfig.VERSION_NAME)) return@launch
                 withContext(Dispatchers.Main) { showUpdateDialog(tagName, apkUrl) }
             } catch (_: Exception) {
+            } finally {
+                conn?.disconnect()
             }
         }
     }

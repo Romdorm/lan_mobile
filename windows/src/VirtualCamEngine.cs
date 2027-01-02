@@ -14,6 +14,7 @@ namespace LanWebcam.VirtualCamera
     public sealed class VirtualCamEngine : IDisposable
     {
         private readonly object _connectionGate = new object();
+        private readonly object _lifecycleGate = new object();
         private readonly object _previewGate = new object();
         private readonly ManualResetEvent _stopEvent = new ManualResetEvent(true);
         private readonly UnityCaptureSender _sender = new UnityCaptureSender();
@@ -51,10 +52,12 @@ namespace LanWebcam.VirtualCamera
 
         public void Start(Uri uri)
         {
-            if (_disposed) throw new ObjectDisposedException("VirtualCamEngine");
             if (uri == null) throw new ArgumentNullException("uri");
+            lock (_lifecycleGate)
+            {
+            if (_disposed) throw new ObjectDisposedException("VirtualCamEngine");
 
-            Stop();
+            StopInternal();
             _stopEvent.Reset();
             _streaming = false;
             _senderOpen = false;
@@ -73,9 +76,18 @@ namespace LanWebcam.VirtualCamera
                 _worker.Name = "LanWebcamReceiver";
                 _worker.Start();
             }
+            }
         }
 
         public void Stop()
+        {
+            lock (_lifecycleGate)
+            {
+                StopInternal();
+            }
+        }
+
+        private void StopInternal()
         {
             _running = false;
             _stopEvent.Set();
@@ -116,19 +128,22 @@ namespace LanWebcam.VirtualCamera
 
         public void Dispose()
         {
-            if (_disposed) return;
-            Stop();
-            _disposed = true;
-            _sender.Dispose();
-            lock (_previewGate)
+            lock (_lifecycleGate)
             {
-                if (_pendingPreview != null)
+                if (_disposed) return;
+                StopInternal();
+                _disposed = true;
+                _sender.Dispose();
+                lock (_previewGate)
                 {
-                    _pendingPreview.Dispose();
-                    _pendingPreview = null;
+                    if (_pendingPreview != null)
+                    {
+                        _pendingPreview.Dispose();
+                        _pendingPreview = null;
+                    }
                 }
+                _stopEvent.Close();
             }
-            _stopEvent.Close();
         }
 
         private void CloseConnection()

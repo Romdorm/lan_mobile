@@ -521,6 +521,7 @@ namespace LanWebcam.VirtualCamera
 
         private void StartStreaming()
         {
+            if (_stopping) return;
             string address = _txtUrl.Text.Trim();
             Uri uri;
             try
@@ -561,13 +562,37 @@ namespace LanWebcam.VirtualCamera
             UpdateUi();
         }
 
+        private bool _stopping;
+
         private void StopStreaming()
         {
-            _engine.Stop();
+            if (_stopping) return;
+            _stopping = true;
             _running = false;
+            _btnToggle.Enabled = false;
             _btnToggle.Text = "Запустить";
             _txtUrl.Enabled = true;
             UpdateUi();
+            // Engine.Stop waits for the receiver thread. Run it off the UI thread
+            // so the window stays responsive when the network is slow.
+            Task.Run(() => { _engine.Stop(); }).ContinueWith(delegate
+            {
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        _stopping = false;
+                        if (!IsDisposed)
+                        {
+                            _btnToggle.Enabled = true;
+                            UpdateUi();
+                        }
+                    }));
+                }
+                catch
+                {
+                }
+            });
         }
 
         private void ShowInputError(string message)

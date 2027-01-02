@@ -242,7 +242,9 @@ class MjpegServer(
 
     private fun streamFrames(socket: Socket) {
         val output = BufferedOutputStream(socket.getOutputStream(), 32 * 1024)
-        clients[socket] = System.nanoTime()
+        // Map value: 0 means no write in progress. A non-zero value is the
+        // start time of the current write and is used by the stall watchdog.
+        clients[socket] = 0L
         activeStreams.incrementAndGet()
         var lastSequence = -1L
         try {
@@ -253,11 +255,14 @@ class MjpegServer(
                 "Access-Control-Allow-Origin: *\r\n" +
                 "Content-Type: multipart/x-mixed-replace; boundary=$BOUNDARY\r\n" +
                 "\r\n"
+            clients[socket] = System.nanoTime()
             output.write(responseHeaders.toByteArray(StandardCharsets.ISO_8859_1))
             output.flush()
-            clients[socket] = System.nanoTime()
+            clients[socket] = 0L
 
             while (running.get()) {
+                // Waiting for a new frame is not a stall. Do not close the
+                // client while the camera is starting or paused.
                 val frame = frameHub.awaitFrame(lastSequence, 1000L) ?: continue
                 lastSequence = frame.sequence
                 val partHeader = "--$BOUNDARY\r\n" +
@@ -265,11 +270,12 @@ class MjpegServer(
                     "Content-Length: ${frame.data.size}\r\n" +
                     "X-Frame-Id: ${frame.sequence}\r\n" +
                     "\r\n"
+                clients[socket] = System.nanoTime()
                 output.write(partHeader.toByteArray(StandardCharsets.ISO_8859_1))
                 output.write(frame.data)
                 output.write(CRLF)
                 output.flush()
-                clients[socket] = System.nanoTime()
+                clients[socket] = 0L
             }
         } catch (_: IOException) {
             // Client went away or stop() closed the socket.
@@ -283,8 +289,10 @@ class MjpegServer(
     private fun closeStalledClients() {
         if (!running.get()) return
         val now = System.nanoTime()
-        for ((socket, lastWriteNanos) in clients) {
-            if (now - lastWriteNanos > STALL_TIMEOUT_NANOS) {
+        for ((socket, writeStartedNanos) in clients) {
+            // Only a write that has been blocked for too long is a stall.
+            if (writeStartedNanos == 0L) continue
+            if (now - writeStartedNanos > STALL_TIMEOUT_NANOS) {
                 clients.remove(socket)
                 closeQuietly(socket)
             }

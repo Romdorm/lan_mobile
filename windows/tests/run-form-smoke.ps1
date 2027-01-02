@@ -1,11 +1,13 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$projectRoot = Split-Path -Parent $root
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $dir = Join-Path $env:TEMP 'lanwebcam-win-e2e'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
 Copy-Item (Join-Path $root 'vendor\UnityCapture\UnityCaptureFilter64.dll') (Join-Path $dir 'UnityCaptureFilter64.dll') -Force
+Copy-Item (Join-Path $root 'lib\QRCoder.dll') (Join-Path $dir 'QRCoder.dll') -Force
 
 $sources = @(
     'src\NativeMethods.cs',
@@ -15,6 +17,7 @@ $sources = @(
     'src\MjpegClient.cs',
     'src\VirtualCamEngine.cs',
     'src\SettingsStore.cs',
+    'src\FileServer.cs',
     'src\MainForm.cs',
     'tests\FormSmokeTest.cs'
 )
@@ -22,6 +25,8 @@ $fullSources = @()
 foreach ($source in $sources) {
     $fullSources += (Join-Path $root $source)
 }
+
+$indexHtml = Join-Path $projectRoot 'public\index.html'
 
 $arguments = @(
     '/nologo',
@@ -34,6 +39,8 @@ $arguments = @(
     '/r:System.Core.dll',
     '/r:System.Drawing.dll',
     '/r:System.Windows.Forms.dll',
+    ('/r:' + (Join-Path $root 'lib\QRCoder.dll')),
+    ('/resource:' + $indexHtml + ',LanWebcam.VirtualCamera.index.html'),
     ('/out:' + (Join-Path $dir 'FormSmokeTest.exe'))
 ) + $fullSources
 
