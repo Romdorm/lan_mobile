@@ -1,7 +1,7 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
-using System.Net;
 using QRCoder;
 using System.Text;
 using System.Threading.Tasks;
@@ -18,27 +18,37 @@ namespace LanWebcam.VirtualCamera
 
         // Camera tab controls
         private TextBox _txtUrl;
-        private Button _btnToggle;
+        private PillButton _btnToggle;
         private PictureBox _preview;
         private Label _lblStream;
         private Label _lblCamera;
-        private Button _btnCamera;
+        private PillButton _btnCamera;
 
         // Files tab controls
         private Label _lblServerStatus;
         private ListBox _lstUrls;
         private PictureBox _picQr;
-        private ListView _lvFiles;
+        private DarkListView _lvFiles;
         private Label _lblShareDir;
 
-        private TabControl _tabs;
+        // Layout
+        private TabStrip _tabs;
+        private TransparentPanel _cameraPage;
+        private TransparentPanel _filesPage;
+        private PillLabel _statusPill;
+
         private Timer _timer;
         private bool _running;
         private bool _cameraInstalled;
         private string _cameraError;
         private int _refreshCounter;
+        private bool _stopping;
 
-        public MainForm()
+        public MainForm() : this(true)
+        {
+        }
+
+        public MainForm(bool registerCamera)
         {
             _pageBytes = LoadPageBytes();
             _shareDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "shared");
@@ -47,21 +57,22 @@ namespace LanWebcam.VirtualCamera
             Text = "LAN Tools — файлы и камера";
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(600, 760);
+            ClientSize = new Size(620, 900);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            Font = new Font("Segoe UI", 9F);
-            BackColor = Color.FromArgb(245, 247, 250);
+            Font = Ui.BodyFont;
+            BackColor = Ui.Background;
+            ForeColor = Ui.TextPrimary;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
 
-            BuildTabs();
-            BuildCameraTab();
-            BuildFilesTab();
+            BuildUi();
 
             string saved = SettingsStore.LoadUrl();
             if (saved.Length > 0) _txtUrl.Text = saved;
 
-            CheckCameraRegistration(true);
+            CheckCameraRegistration(registerCamera);
 
             bool started = _fileServer.Start();
             UpdateFileServerStatus(started);
@@ -74,6 +85,26 @@ namespace LanWebcam.VirtualCamera
 
             UpdateUi();
             RefreshFileList();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            DarkTitleBar.Apply(Handle);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            Rectangle r = ClientRectangle;
+            if (r.Width <= 0 || r.Height <= 0) return;
+            using (LinearGradientBrush brush = new LinearGradientBrush(
+                new Rectangle(0, 0, r.Width, r.Height + 1),
+                Ui.BackgroundTop,
+                Ui.BackgroundBottom,
+                90f))
+            {
+                e.Graphics.FillRectangle(brush, r);
+            }
         }
 
         private static byte[] LoadPageBytes()
@@ -97,189 +128,204 @@ namespace LanWebcam.VirtualCamera
             return Encoding.UTF8.GetBytes("<html><body>LAN Share</body></html>");
         }
 
-        private void BuildTabs()
+        private static Label AddLabel(
+            Control parent,
+            string text,
+            Font font,
+            Color color,
+            int x,
+            int y,
+            int width,
+            int height)
         {
-            _tabs = new TabControl();
-            _tabs.Location = new Point(0, 0);
-            _tabs.Size = new Size(600, 760);
-            _tabs.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            TabPage filesTab = new TabPage("Файлы");
-            TabPage cameraTab = new TabPage("Камера");
-            _tabs.TabPages.Add(filesTab);
-            _tabs.TabPages.Add(cameraTab);
-            Controls.Add(_tabs);
+            Label label = new Label();
+            label.Text = text;
+            label.Font = font;
+            label.ForeColor = color;
+            label.BackColor = Color.Transparent;
+            label.AutoSize = false;
+            label.Location = new Point(x, y);
+            label.Size = new Size(width, height);
+            parent.Controls.Add(label);
+            return label;
         }
 
-        private TabPage FilesTab { get { return _tabs.TabPages[0]; } }
-        private TabPage CameraTab { get { return _tabs.TabPages[1]; } }
-
-        private void BuildCameraTab()
+        private static PillButton AddButton(
+            Control parent,
+            string text,
+            PillButton button,
+            int x,
+            int y,
+            int width,
+            int height)
         {
-            TabPage tab = CameraTab;
+            button.Text = text;
+            button.Location = new Point(x, y);
+            button.Size = new Size(width, height);
+            parent.Controls.Add(button);
+            return button;
+        }
+
+        private static PillButton OutlinedButton()
+        {
+            PillButton button = new PillButton();
+            button.FillColor = Ui.SurfaceVariant;
+            button.HoverColor = Color.FromArgb(0x1F, 0x2E, 0x42);
+            button.BorderColor = Ui.Stroke;
+            button.TextColor = Ui.TextPrimary;
+            button.Radius = 14;
+            return button;
+        }
+
+        private static CardPanel AddCard(Control parent, int x, int y, int width, int height)
+        {
+            CardPanel card = new CardPanel();
+            card.Location = new Point(x, y);
+            card.Size = new Size(width, height);
+            parent.Controls.Add(card);
+            return card;
+        }
+
+        private void BuildUi()
+        {
+            LogoTile logo = new LogoTile();
+            logo.Location = new Point(20, 16);
+            Controls.Add(logo);
 
             Label title = new Label();
-            title.Text = "LAN Webcam — виртуальная камера";
-            title.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
-            title.AutoSize = false;
-            title.Location = new Point(20, 14);
-            title.Size = new Size(540, 34);
-            tab.Controls.Add(title);
+            title.Text = "LAN Tools";
+            title.Font = Ui.TitleFont;
+            title.ForeColor = Ui.TextPrimary;
+            title.BackColor = Color.Transparent;
+            title.AutoSize = true;
+            title.Location = new Point(84, 12);
+            Controls.Add(title);
 
             Label subtitle = new Label();
-            subtitle.Text = "Поток с телефона для Discord, Zoom и других программ";
-            subtitle.ForeColor = Color.DimGray;
-            subtitle.AutoSize = false;
-            subtitle.Location = new Point(20, 50);
-            subtitle.Size = new Size(540, 20);
-            tab.Controls.Add(subtitle);
+            subtitle.Text = "Камера и файлы в локальной сети";
+            subtitle.Font = Ui.SubtitleFont;
+            subtitle.ForeColor = Ui.TextMuted;
+            subtitle.BackColor = Color.Transparent;
+            subtitle.AutoSize = true;
+            subtitle.Location = new Point(86, 48);
+            Controls.Add(subtitle);
 
-            Label addressLabel = new Label();
-            addressLabel.Text = "Адрес телефона:";
-            addressLabel.AutoSize = false;
-            addressLabel.Location = new Point(20, 84);
-            addressLabel.Size = new Size(300, 18);
-            tab.Controls.Add(addressLabel);
+            _statusPill = new PillLabel();
+            _statusPill.Text = "Остановлено";
+            _statusPill.Location = new Point(464, 22);
+            _statusPill.Size = new Size(136, 32);
+            Controls.Add(_statusPill);
 
-            _txtUrl = new TextBox();
-            _txtUrl.Location = new Point(20, 104);
-            _txtUrl.Size = new Size(390, 26);
+            _tabs = new TabStrip(new string[] { "Камера", "Файлы" });
+            _tabs.Location = new Point(20, 78);
+            _tabs.Size = new Size(580, 42);
+            _tabs.SelectedIndexChanged += OnTabChanged;
+            Controls.Add(_tabs);
+
+            _cameraPage = new TransparentPanel();
+            _cameraPage.Location = new Point(0, 126);
+            _cameraPage.Size = new Size(620, 774);
+            Controls.Add(_cameraPage);
+
+            _filesPage = new TransparentPanel();
+            _filesPage.Location = new Point(0, 126);
+            _filesPage.Size = new Size(620, 774);
+            _filesPage.Visible = false;
+            Controls.Add(_filesPage);
+
+            BuildCameraPage();
+            BuildFilesPage();
+        }
+
+        private void BuildCameraPage()
+        {
+            // Address card
+            CardPanel addressCard = AddCard(_cameraPage, 20, 2, 580, 132);
+            AddLabel(addressCard, "АДРЕС ТЕЛЕФОНА", Ui.SectionFont, Ui.TextMuted, 20, 14, 400, 16);
+
+            InputBox urlBox = new InputBox();
+            urlBox.Location = new Point(20, 40);
+            urlBox.Size = new Size(350, 44);
+            addressCard.Controls.Add(urlBox);
+            _txtUrl = urlBox.Box;
             _txtUrl.KeyDown += OnUrlKeyDown;
-            tab.Controls.Add(_txtUrl);
 
-            _btnToggle = new Button();
-            _btnToggle.Text = "Запустить";
-            _btnToggle.Location = new Point(420, 102);
-            _btnToggle.Size = new Size(140, 30);
+            _btnToggle = AddButton(addressCard, "Запустить", new PillButton(), 382, 40, 178, 44);
             _btnToggle.Click += OnToggleClick;
-            tab.Controls.Add(_btnToggle);
 
-            Label hint = new Label();
-            hint.Text = "Скопируйте адрес из приложения LAN Webcam на телефоне. Например: http://192.168.1.5:8080";
-            hint.Font = new Font("Segoe UI", 8.25F);
-            hint.ForeColor = Color.DimGray;
-            hint.AutoSize = false;
-            hint.Location = new Point(20, 136);
-            hint.Size = new Size(540, 32);
-            tab.Controls.Add(hint);
+            AddLabel(
+                addressCard,
+                "Скопируйте адрес из приложения LAN Webcam на телефоне. Например: http://192.168.1.5:8080",
+                Ui.SmallFont,
+                Ui.TextMuted,
+                20,
+                94,
+                540,
+                32);
 
+            // Preview card
+            CardPanel previewCard = AddCard(_cameraPage, 20, 146, 580, 384);
             _preview = new PictureBox();
-            _preview.Location = new Point(20, 174);
-            _preview.Size = new Size(540, 304);
-            _preview.BackColor = Color.Black;
-            _preview.BorderStyle = BorderStyle.FixedSingle;
+            _preview.Location = new Point(20, 18);
+            _preview.Size = new Size(540, 308);
+            _preview.BackColor = Ui.PreviewBackground;
             _preview.SizeMode = PictureBoxSizeMode.Zoom;
-            tab.Controls.Add(_preview);
+            _preview.Region = new Region(Ui.RoundedRect(new Rectangle(0, 0, 540, 308), 14));
+            previewCard.Controls.Add(_preview);
 
-            _lblStream = new Label();
-            _lblStream.Text = "Не подключено";
-            _lblStream.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
-            _lblStream.AutoSize = false;
-            _lblStream.AutoEllipsis = true;
-            _lblStream.Location = new Point(20, 488);
-            _lblStream.Size = new Size(540, 26);
-            tab.Controls.Add(_lblStream);
+            _lblStream = AddLabel(previewCard, "Не подключено", Ui.StreamFont, Ui.TextMuted, 22, 336, 536, 22);
+            _lblCamera = AddLabel(previewCard, "", Ui.BodyFont, Ui.TextSecondary, 22, 358, 536, 20);
+            _lblCamera.AutoEllipsis = true;
 
-            _lblCamera = new Label();
-            _lblCamera.Text = "";
-            _lblCamera.AutoSize = false;
-            _lblCamera.Location = new Point(20, 520);
-            _lblCamera.Size = new Size(540, 40);
-            tab.Controls.Add(_lblCamera);
-
-            Label help = new Label();
-            help.Text =
-                "Как подключить Discord:\r\n" +
+            // Virtual camera card
+            CardPanel cameraCard = AddCard(_cameraPage, 20, 542, 580, 204);
+            AddLabel(cameraCard, "ВИРТУАЛЬНАЯ КАМЕРА", Ui.SectionFont, Ui.TextMuted, 20, 14, 400, 16);
+            AddLabel(
+                cameraCard,
                 "1. Запустите трансляцию в приложении LAN Webcam на телефоне.\r\n" +
                 "2. Введите адрес телефона и нажмите «Запустить».\r\n" +
                 "3. В Discord выберите камеру «LAN Webcam Virtual Camera».\r\n" +
-                "Если Discord не видит камеру, перезапустите его после первого запуска программы.";
-            help.Font = new Font("Segoe UI", 8.5F);
-            help.ForeColor = Color.DimGray;
-            help.AutoSize = false;
-            help.Location = new Point(20, 568);
-            help.Size = new Size(540, 92);
-            tab.Controls.Add(help);
+                "Если Discord не видит камеру, перезапустите его после первого запуска программы.",
+                Ui.SmallFont,
+                Ui.TextSecondary,
+                20,
+                38,
+                540,
+                96);
 
-            _btnCamera = new Button();
-            _btnCamera.Text = "Установить камеру";
-            _btnCamera.Location = new Point(20, 666);
-            _btnCamera.Size = new Size(280, 28);
+            _btnCamera = AddButton(cameraCard, "Установить камеру", OutlinedButton(), 20, 146, 264, 42);
             _btnCamera.Click += OnCameraButtonClick;
-            tab.Controls.Add(_btnCamera);
 
-            Button btnQrCamera = new Button();
-            btnQrCamera.Text = "Показать QR камеры";
-            btnQrCamera.Location = new Point(310, 666);
-            btnQrCamera.Size = new Size(250, 28);
+            PillButton btnQrCamera = AddButton(cameraCard, "Показать QR камеры", OutlinedButton(), 296, 146, 264, 42);
             btnQrCamera.Click += delegate { ShowCameraQr(); };
-            tab.Controls.Add(btnQrCamera);
         }
 
-        private void BuildFilesTab()
+        private void BuildFilesPage()
         {
-            TabPage tab = FilesTab;
-
-            Label title = new Label();
-            title.Text = "LAN Share — передача файлов";
-            title.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
-            title.AutoSize = false;
-            title.Location = new Point(20, 14);
-            title.Size = new Size(540, 34);
-            tab.Controls.Add(title);
-
-            Label subtitle = new Label();
-            subtitle.Text = "Сервер для телефона: откройте адрес в браузере Android";
-            subtitle.ForeColor = Color.DimGray;
-            subtitle.AutoSize = false;
-            subtitle.Location = new Point(20, 50);
-            subtitle.Size = new Size(540, 20);
-            tab.Controls.Add(subtitle);
-
-            Label dirLabel = new Label();
-            dirLabel.Text = "Папка обмена:";
-            dirLabel.AutoSize = false;
-            dirLabel.Location = new Point(20, 84);
-            dirLabel.Size = new Size(120, 18);
-            tab.Controls.Add(dirLabel);
-
-            _lblShareDir = new Label();
-            _lblShareDir.Text = _shareDir;
-            _lblShareDir.AutoSize = false;
-            _lblShareDir.Location = new Point(140, 84);
-            _lblShareDir.Size = new Size(300, 18);
+            // Shared folder card
+            CardPanel folderCard = AddCard(_filesPage, 20, 2, 580, 104);
+            AddLabel(folderCard, "ПАПКА ОБМЕНА", Ui.SectionFont, Ui.TextMuted, 20, 14, 400, 16);
+            _lblShareDir = AddLabel(folderCard, _shareDir, Ui.BodyFont, Ui.TextMuted, 20, 40, 392, 22);
             _lblShareDir.AutoEllipsis = true;
-            tab.Controls.Add(_lblShareDir);
-
-            Button openDir = new Button();
-            openDir.Text = "Открыть";
-            openDir.Location = new Point(450, 80);
-            openDir.Size = new Size(110, 26);
+            PillButton openDir = AddButton(folderCard, "Открыть", OutlinedButton(), 428, 32, 132, 42);
             openDir.Click += delegate { try { System.Diagnostics.Process.Start(_shareDir); } catch { } };
-            tab.Controls.Add(openDir);
+            _lblServerStatus = AddLabel(folderCard, "", Ui.SmallFont, Ui.TextMuted, 20, 72, 540, 20);
 
-            _lblServerStatus = new Label();
-            _lblServerStatus.Text = "";
-            _lblServerStatus.AutoSize = false;
-            _lblServerStatus.Location = new Point(20, 114);
-            _lblServerStatus.Size = new Size(540, 20);
-            tab.Controls.Add(_lblServerStatus);
-
-            Label addrLabel = new Label();
-            addrLabel.Text = "Адрес для телефона:";
-            addrLabel.AutoSize = false;
-            addrLabel.Location = new Point(20, 144);
-            addrLabel.Size = new Size(160, 18);
-            tab.Controls.Add(addrLabel);
+            // Phone address card
+            CardPanel phoneCard = AddCard(_filesPage, 20, 118, 580, 204);
+            AddLabel(phoneCard, "АДРЕС ДЛЯ ТЕЛЕФОНА", Ui.SectionFont, Ui.TextMuted, 20, 14, 400, 16);
 
             _lstUrls = new ListBox();
-            _lstUrls.Location = new Point(20, 166);
-            _lstUrls.Size = new Size(410, 60);
-            tab.Controls.Add(_lstUrls);
+            _lstUrls.Location = new Point(20, 40);
+            _lstUrls.Size = new Size(372, 66);
+            _lstUrls.BackColor = Ui.SurfaceVariant;
+            _lstUrls.ForeColor = Ui.TextPrimary;
+            _lstUrls.BorderStyle = BorderStyle.None;
+            _lstUrls.Font = new Font("Consolas", 9.5F);
+            _lstUrls.IntegralHeight = false;
+            phoneCard.Controls.Add(_lstUrls);
 
-            Button copyBtn = new Button();
-            copyBtn.Text = "Копировать";
-            copyBtn.Location = new Point(440, 166);
-            copyBtn.Size = new Size(120, 28);
+            PillButton copyBtn = AddButton(phoneCard, "Копировать", OutlinedButton(), 20, 118, 150, 40);
             copyBtn.Click += delegate
             {
                 if (_lstUrls.Items.Count > 0)
@@ -287,56 +333,52 @@ namespace LanWebcam.VirtualCamera
                     try { Clipboard.SetText(_lstUrls.Items[0].ToString()); } catch { }
                 }
             };
-            tab.Controls.Add(copyBtn);
+            AddLabel(
+                phoneCard,
+                "Подключите телефон к той же сети Wi-Fi. На телефоне откройте адрес и отправляйте файлы.",
+                Ui.SmallFont,
+                Ui.TextMuted,
+                184,
+                116,
+                208,
+                48);
 
             _picQr = new PictureBox();
-            _picQr.Location = new Point(440, 200);
-            _picQr.Size = new Size(120, 120);
+            _picQr.Location = new Point(408, 40);
+            _picQr.Size = new Size(152, 148);
             _picQr.BackColor = Color.White;
-            _picQr.BorderStyle = BorderStyle.FixedSingle;
             _picQr.SizeMode = PictureBoxSizeMode.Zoom;
-            tab.Controls.Add(_picQr);
+            _picQr.Region = new Region(Ui.RoundedRect(new Rectangle(0, 0, 152, 148), 14));
+            phoneCard.Controls.Add(_picQr);
 
-            Label listLabel = new Label();
-            listLabel.Text = "Файлы в общей папке:";
-            listLabel.AutoSize = false;
-            listLabel.Location = new Point(20, 240);
-            listLabel.Size = new Size(200, 18);
-            tab.Controls.Add(listLabel);
+            // Files list card
+            CardPanel filesCard = AddCard(_filesPage, 20, 334, 580, 400);
+            AddLabel(filesCard, "ФАЙЛЫ В ОБЩЕЙ ПАПКЕ", Ui.SectionFont, Ui.TextMuted, 20, 18, 400, 16);
 
-            Button refreshBtn = new Button();
-            refreshBtn.Text = "Обновить";
-            refreshBtn.Location = new Point(440, 236);
-            refreshBtn.Size = new Size(120, 26);
+            PillButton refreshBtn = AddButton(filesCard, "Обновить", OutlinedButton(), 458, 10, 102, 34);
+            refreshBtn.Radius = 12;
+            refreshBtn.Font = Ui.SmallFont;
             refreshBtn.Click += delegate { RefreshFileList(); };
-            tab.Controls.Add(refreshBtn);
 
-            _lvFiles = new ListView();
-            _lvFiles.Location = new Point(20, 266);
-            _lvFiles.Size = new Size(540, 360);
-            _lvFiles.View = View.Details;
-            _lvFiles.FullRowSelect = true;
-            _lvFiles.GridLines = true;
-            _lvFiles.Columns.Add("Имя", 300);
+            _lvFiles = new DarkListView();
+            _lvFiles.Location = new Point(20, 54);
+            _lvFiles.Size = new Size(540, 286);
+            _lvFiles.Columns.Add("Имя", 320);
             _lvFiles.Columns.Add("Размер", 100);
             _lvFiles.Columns.Add("Дата", 120);
-            tab.Controls.Add(_lvFiles);
+            filesCard.Controls.Add(_lvFiles);
 
-            Button deleteBtn = new Button();
-            deleteBtn.Text = "Удалить выбранный файл";
-            deleteBtn.Location = new Point(20, 636);
-            deleteBtn.Size = new Size(220, 28);
+            PillButton deleteBtn = AddButton(filesCard, "Удалить выбранный файл", OutlinedButton(), 20, 350, 240, 40);
+            deleteBtn.TextColor = Ui.DangerText;
             deleteBtn.Click += OnDeleteSelectedFile;
-            tab.Controls.Add(deleteBtn);
+        }
 
-            Label help = new Label();
-            help.Text = "Подключите телефон к той же сети Wi-Fi. На телефоне откройте адрес и отправляйте файлы. Файлы, положенные в папку обмена вручную, сразу видны на телефоне.";
-            help.Font = new Font("Segoe UI", 8.5F);
-            help.ForeColor = Color.DimGray;
-            help.AutoSize = false;
-            help.Location = new Point(20, 672);
-            help.Size = new Size(540, 40);
-            tab.Controls.Add(help);
+        private void OnTabChanged(object sender, EventArgs e)
+        {
+            bool cameraTab = _tabs.SelectedIndex == 0;
+            _cameraPage.Visible = cameraTab;
+            _filesPage.Visible = !cameraTab;
+            _statusPill.Visible = cameraTab;
         }
 
         private void ShowCameraQr()
@@ -349,26 +391,40 @@ namespace LanWebcam.VirtualCamera
             }
             Form dlg = new Form();
             dlg.Text = "QR камеры";
-            dlg.Size = new Size(300, 360);
+            dlg.ClientSize = new Size(320, 396);
             dlg.StartPosition = FormStartPosition.CenterParent;
             dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
             dlg.MaximizeBox = false;
             dlg.MinimizeBox = false;
+            dlg.BackColor = Ui.Background;
+            dlg.ForeColor = Ui.TextPrimary;
+            dlg.Font = Ui.BodyFont;
 
             PictureBox pb = new PictureBox();
-            pb.Location = new Point(40, 20);
+            pb.Location = new Point(50, 20);
             pb.Size = new Size(220, 220);
             pb.BackColor = Color.White;
-            pb.BorderStyle = BorderStyle.FixedSingle;
             pb.SizeMode = PictureBoxSizeMode.Zoom;
+            pb.Region = new Region(Ui.RoundedRect(new Rectangle(0, 0, 220, 220), 16));
             dlg.Controls.Add(pb);
 
             Label lbl = new Label();
             lbl.Text = url;
             lbl.Location = new Point(20, 250);
-            lbl.Size = new Size(260, 60);
+            lbl.Size = new Size(280, 52);
             lbl.AutoEllipsis = true;
+            lbl.ForeColor = Ui.TextSecondary;
+            lbl.BackColor = Color.Transparent;
+            lbl.TextAlign = ContentAlignment.TopCenter;
             dlg.Controls.Add(lbl);
+
+            PillButton okButton = new PillButton();
+            okButton.Text = "OK";
+            okButton.Location = new Point(110, 324);
+            okButton.Size = new Size(100, 40);
+            okButton.DialogResult = DialogResult.OK;
+            dlg.Controls.Add(okButton);
+            dlg.AcceptButton = okButton;
 
             try
             {
@@ -414,12 +470,12 @@ namespace LanWebcam.VirtualCamera
             if (started)
             {
                 _lblServerStatus.Text = "Сервер запущен на порту " + _fileServer.Port;
-                _lblServerStatus.ForeColor = Color.FromArgb(20, 120, 60);
+                _lblServerStatus.ForeColor = Ui.LiveText;
             }
             else
             {
                 _lblServerStatus.Text = "Не удалось запустить сервер на порту " + _fileServer.Port;
-                _lblServerStatus.ForeColor = Color.FromArgb(180, 30, 30);
+                _lblServerStatus.ForeColor = Ui.DangerText;
             }
 
             _lstUrls.Items.Clear();
@@ -562,8 +618,6 @@ namespace LanWebcam.VirtualCamera
             UpdateUi();
         }
 
-        private bool _stopping;
-
         private void StopStreaming()
         {
             if (_stopping) return;
@@ -598,7 +652,7 @@ namespace LanWebcam.VirtualCamera
         private void ShowInputError(string message)
         {
             _lblStream.Text = message;
-            _lblStream.ForeColor = Color.FromArgb(180, 30, 30);
+            _lblStream.ForeColor = Ui.DangerText;
             MessageBox.Show(this, message, "LAN Webcam", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
@@ -649,7 +703,7 @@ namespace LanWebcam.VirtualCamera
             if (_refreshCounter >= 20) // ~4 seconds
             {
                 _refreshCounter = 0;
-                if (_tabs.SelectedIndex == 0) RefreshFileList();
+                if (_tabs.SelectedIndex != 0) RefreshFileList();
             }
         }
 
@@ -670,45 +724,74 @@ namespace LanWebcam.VirtualCamera
                     string text = "В эфире: " + _engine.Width + "×" + _engine.Height;
                     if (_engine.Fps > 0) text += ", " + _engine.Fps + " кадр/с";
                     _lblStream.Text = text;
-                    _lblStream.ForeColor = Color.FromArgb(20, 120, 60);
+                    _lblStream.ForeColor = Ui.LiveText;
+                    _statusPill.Text = "В эфире";
+                    _statusPill.SetState(Ui.LiveBg, Ui.LiveText, Ui.LiveText);
                 }
                 else
                 {
                     _lblStream.Text = _engine.StateText;
-                    _lblStream.ForeColor = _engine.StateKind == 3
-                        ? Color.FromArgb(180, 30, 30)
-                        : Color.FromArgb(160, 100, 0);
+                    if (_engine.StateKind == 3)
+                    {
+                        _lblStream.ForeColor = Ui.DangerText;
+                        _statusPill.Text = "Ошибка";
+                        _statusPill.SetState(Ui.DangerBg, Ui.DangerText, Ui.DangerText);
+                    }
+                    else
+                    {
+                        _lblStream.ForeColor = Ui.StartText;
+                        _statusPill.Text = "Запуск…";
+                        _statusPill.SetState(Ui.StartBg, Ui.StartText, Ui.StartText);
+                    }
                 }
             }
             else
             {
                 _lblStream.Text = "Не подключено";
-                _lblStream.ForeColor = SystemColors.ControlText;
+                _lblStream.ForeColor = Ui.TextMuted;
+                _statusPill.Text = "Остановлено";
+                _statusPill.SetState(Ui.IdleBg, Ui.IdleText, Ui.IdleText);
             }
+
+            if (_running)
+            {
+                _btnToggle.FillColor = Ui.StopBg;
+                _btnToggle.HoverColor = Ui.StopHover;
+                _btnToggle.TextColor = Ui.StopText;
+                _btnToggle.BorderColor = Ui.Stroke;
+            }
+            else
+            {
+                _btnToggle.FillColor = Ui.Accent;
+                _btnToggle.HoverColor = Ui.AccentHover;
+                _btnToggle.TextColor = Ui.OnAccent;
+                _btnToggle.BorderColor = Color.Empty;
+            }
+            _btnToggle.Invalidate();
 
             if (!_cameraInstalled)
             {
                 _lblCamera.Text = string.IsNullOrEmpty(_cameraError)
                     ? "Виртуальная камера не установлена."
                     : _cameraError;
-                _lblCamera.ForeColor = Color.FromArgb(180, 30, 30);
+                _lblCamera.ForeColor = Ui.DangerText;
             }
             else if (_running && _engine.IsStreaming && _engine.VirtualCameraOpen)
             {
                 _lblCamera.Text = "Виртуальная камера активна: выбранное приложение получает кадры.";
-                _lblCamera.ForeColor = Color.FromArgb(20, 120, 60);
+                _lblCamera.ForeColor = Ui.LiveText;
             }
             else if (_running && _engine.IsStreaming)
             {
                 _lblCamera.Text = "Виртуальная камера установлена. Выберите «" +
                     VirtualCameraRegistration.FriendlyName + "» в Discord.";
-                _lblCamera.ForeColor = SystemColors.ControlText;
+                _lblCamera.ForeColor = Ui.TextSecondary;
             }
             else
             {
                 _lblCamera.Text = "Виртуальная камера «" +
                     VirtualCameraRegistration.FriendlyName + "» установлена для этого пользователя.";
-                _lblCamera.ForeColor = SystemColors.ControlText;
+                _lblCamera.ForeColor = Ui.TextSecondary;
             }
         }
 

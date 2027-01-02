@@ -17,6 +17,7 @@ $sources = @(
     'src\MjpegClient.cs',
     'src\VirtualCamEngine.cs',
     'src\SettingsStore.cs',
+    'src\UiTheme.cs',
     'src\FileServer.cs',
     'src\MainForm.cs',
     'tests\FormSmokeTest.cs'
