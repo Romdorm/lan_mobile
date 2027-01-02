@@ -12,6 +12,17 @@ namespace LanWebcam.VirtualCamera
         internal const uint WaitObject0 = 0x00000000;
         internal const uint WaitAbandoned = 0x00000080;
 
+        internal const int GwlStyle = -16;
+        internal const uint WsChild = 0x40000000;
+        internal const uint WsVisible = 0x10000000;
+        internal const uint WsPopup = 0x80000000;
+        internal const uint WsCaption = 0x00C00000;
+        internal const uint WsThickFrame = 0x00040000;
+        internal const uint WsBorder = 0x00800000;
+        internal const uint SwpNoZOrder = 0x0004;
+        internal const uint SwpFrameChanged = 0x0020;
+        internal const uint SwpShowWindow = 0x0040;
+
         internal static readonly IntPtr InvalidHandleValue = new IntPtr(-1);
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)]
@@ -52,6 +63,26 @@ namespace LanWebcam.VirtualCamera
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool ReleaseMutex(IntPtr handle);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern IntPtr SetParent(IntPtr childHandle, IntPtr newParentHandle);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+        internal static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+        internal static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr newValue);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool SetWindowPos(
+            IntPtr hWnd,
+            IntPtr insertAfter,
+            int x,
+            int y,
+            int width,
+            int height,
+            uint flags);
 
         internal static bool IsInvalidHandle(IntPtr handle)
         {

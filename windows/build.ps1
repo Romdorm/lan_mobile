@@ -36,4 +36,23 @@ Copy-Item (Join-Path $root 'vendor\UnityCapture\UnityCaptureFilter64.dll') (Join
 Copy-Item (Join-Path $root 'vendor\UnityCapture\LICENSE.txt') (Join-Path $outDir 'LICENSE-UnityCapture.txt') -Force
 Copy-Item (Join-Path $root 'vendor\UnityCapture\SOURCE.txt') (Join-Path $outDir 'SOURCE-UnityCapture.txt') -Force
 
+# scrcpy is bundled as a zip and extracted next to the program, so the repo stays small.
+$scrcpyZip = Join-Path $root 'vendor\scrcpy\scrcpy-win64-v5.2.zip'
+if (Test-Path $scrcpyZip) {
+    $extractDir = Join-Path $env:TEMP ('lantools-scrcpy-' + [Guid]::NewGuid().ToString('N'))
+    Expand-Archive -Path $scrcpyZip -DestinationPath $extractDir -Force
+    $inner = Join-Path $extractDir 'scrcpy-win64-v5.2'
+    $scrcpyOut = Join-Path $outDir 'scrcpy'
+    if (Test-Path $scrcpyOut) { Remove-Item $scrcpyOut -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $scrcpyOut | Out-Null
+    if (Test-Path $inner) {
+        Copy-Item (Join-Path $inner '*') $scrcpyOut -Recurse -Force
+    } else {
+        Copy-Item (Join-Path $extractDir '*') $scrcpyOut -Recurse -Force
+    }
+    Remove-Item $extractDir -Recurse -Force
+} else {
+    Write-Host 'Warning: scrcpy archive not found: ' + $scrcpyZip
+}
+
 Write-Host ('Built: ' + (Join-Path $outDir 'LanTools.exe'))

@@ -31,6 +31,16 @@ namespace LanWebcam.VirtualCamera
         private DarkListView _lvFiles;
         private Label _lblShareDir;
 
+        // Screen tab controls
+        private readonly ScrcpyController _scrcpy = new ScrcpyController();
+        private TransparentPanel _screenPage;
+        private PillButton _btnScrcpy;
+        private Label _lblScrcpyStatus;
+        private Label _lblScrcpyDevice;
+        private Panel _scrcpyHost;
+        private Label _lblScreenHint;
+        private bool _scrcpyActive;
+
         // Layout
         private TabStrip _tabs;
         private TransparentPanel _cameraPage;
@@ -42,6 +52,7 @@ namespace LanWebcam.VirtualCamera
         private bool _cameraInstalled;
         private string _cameraError;
         private int _refreshCounter;
+        private int _deviceCounter;
         private bool _stopping;
 
         public MainForm() : this(true)
@@ -216,7 +227,7 @@ namespace LanWebcam.VirtualCamera
             _statusPill.Size = new Size(136, 32);
             Controls.Add(_statusPill);
 
-            _tabs = new TabStrip(new string[] { "Камера", "Файлы" });
+            _tabs = new TabStrip(new string[] { "Камера", "Файлы", "Телефон" });
             _tabs.Location = new Point(20, 78);
             _tabs.Size = new Size(580, 42);
             _tabs.SelectedIndexChanged += OnTabChanged;
@@ -233,8 +244,63 @@ namespace LanWebcam.VirtualCamera
             _filesPage.Visible = false;
             Controls.Add(_filesPage);
 
+            _screenPage = new TransparentPanel();
+            _screenPage.Location = new Point(0, 126);
+            _screenPage.Size = new Size(620, 774);
+            _screenPage.Visible = false;
+            Controls.Add(_screenPage);
+
             BuildCameraPage();
             BuildFilesPage();
+            BuildScreenPage();
+        }
+
+        private void BuildScreenPage()
+        {
+            // scrcpy control card
+            CardPanel screenCard = AddCard(_screenPage, 20, 2, 580, 174);
+            AddLabel(screenCard, "ЭКРАН ТЕЛЕФОНА", Ui.SectionFont, Ui.TextMuted, 20, 14, 400, 16);
+            AddLabel(
+                screenCard,
+                "Подключите телефон по USB, включите отладку по USB и разрешите доступ на телефоне.\r\n" +
+                "Нажмите «Запустить экран» — изображение телефона откроется здесь, а мышь и клавиатура будут управлять им.",
+                Ui.SmallFont,
+                Ui.TextSecondary,
+                20,
+                38,
+                540,
+                52);
+
+            _lblScrcpyDevice = AddLabel(screenCard, "Проверка подключения…", Ui.BodyFont, Ui.TextMuted, 20, 92, 540, 20);
+            _lblScrcpyDevice.AutoEllipsis = true;
+
+            _btnScrcpy = AddButton(screenCard, "Запустить экран", new PillButton(), 20, 120, 240, 42);
+            _btnScrcpy.Click += OnScrcpyButtonClick;
+
+            PillButton findDevice = AddButton(screenCard, "Найти телефон", OutlinedButton(), 276, 120, 180, 42);
+            findDevice.Click += delegate { RefreshDevices(); };
+
+            _lblScrcpyStatus = AddLabel(screenCard, "", Ui.SmallFont, Ui.TextMuted, 472, 132, 92, 18);
+
+            // Embedded scrcpy window card
+            CardPanel hostCard = AddCard(_screenPage, 20, 190, 580, 560);
+            _scrcpyHost = new Panel();
+            _scrcpyHost.Location = new Point(16, 16);
+            _scrcpyHost.Size = new Size(548, 528);
+            _scrcpyHost.BackColor = Ui.PreviewBackground;
+            _scrcpyHost.Region = new Region(Ui.RoundedRect(new Rectangle(0, 0, 548, 528), 14));
+            _scrcpyHost.Resize += delegate { _scrcpy.UpdateHostSize(_scrcpyHost.Size); };
+            hostCard.Controls.Add(_scrcpyHost);
+
+            _lblScreenHint = new Label();
+            _lblScreenHint.Text = "Экран телефона появится здесь";
+            _lblScreenHint.Font = Ui.StreamFont;
+            _lblScreenHint.ForeColor = Ui.TextMuted;
+            _lblScreenHint.BackColor = Color.Transparent;
+            _lblScreenHint.TextAlign = ContentAlignment.MiddleCenter;
+            _lblScreenHint.Location = new Point(0, 0);
+            _lblScreenHint.Size = _scrcpyHost.Size;
+            _scrcpyHost.Controls.Add(_lblScreenHint);
         }
 
         private void BuildCameraPage()
@@ -375,10 +441,195 @@ namespace LanWebcam.VirtualCamera
 
         private void OnTabChanged(object sender, EventArgs e)
         {
-            bool cameraTab = _tabs.SelectedIndex == 0;
-            _cameraPage.Visible = cameraTab;
-            _filesPage.Visible = !cameraTab;
-            _statusPill.Visible = cameraTab;
+            int index = _tabs.SelectedIndex;
+            _cameraPage.Visible = index == 0;
+            _filesPage.Visible = index == 1;
+            _screenPage.Visible = index == 2;
+            _statusPill.Visible = index == 0;
+            if (index == 2 && !_scrcpyActive) RefreshDevices();
+        }
+
+        private void OnScrcpyButtonClick(object sender, EventArgs e)
+        {
+            if (_scrcpyActive || _scrcpy.IsRunning)
+            {
+                StopScreen();
+            }
+            else
+            {
+                StartScreen();
+            }
+        }
+
+        private void RefreshDevices()
+        {
+            if (!_scrcpy.IsAvailable)
+            {
+                _lblScrcpyDevice.Text = "Компонент scrcpy не найден рядом с программой.";
+                _lblScrcpyDevice.ForeColor = Ui.DangerText;
+                return;
+            }
+            System.Collections.Generic.List<ScrcpyDevice> devices = _scrcpy.ListDevices();
+            ScrcpyDevice ready = null;
+            ScrcpyDevice unauthorized = null;
+            ScrcpyDevice offline = null;
+            foreach (ScrcpyDevice device in devices)
+            {
+                if (string.Equals(device.State, "device", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ready == null) ready = device;
+                }
+                else if (string.Equals(device.State, "unauthorized", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (unauthorized == null) unauthorized = device;
+                }
+                else if (string.Equals(device.State, "offline", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (offline == null) offline = device;
+                }
+            }
+            if (ready != null)
+            {
+                _lblScrcpyDevice.Text = "Телефон: " + ready.Display;
+                _lblScrcpyDevice.ForeColor = Ui.LiveText;
+            }
+            else if (unauthorized != null)
+            {
+                _lblScrcpyDevice.Text = "Подтвердите отладку по USB на телефоне.";
+                _lblScrcpyDevice.ForeColor = Ui.StartText;
+            }
+            else if (offline != null)
+            {
+                _lblScrcpyDevice.Text = "Телефон недоступен (offline). Переподключите кабель.";
+                _lblScrcpyDevice.ForeColor = Ui.StartText;
+            }
+            else
+            {
+                _lblScrcpyDevice.Text = "Телефон не найден. Подключите его по USB.";
+                _lblScrcpyDevice.ForeColor = Ui.TextMuted;
+            }
+        }
+
+        private void StartScreen()
+        {
+            if (!_scrcpy.IsAvailable)
+            {
+                _lblScrcpyStatus.Text = "Нет scrcpy";
+                _lblScrcpyStatus.ForeColor = Ui.DangerText;
+                MessageBox.Show(
+                    this,
+                    "Не найден компонент scrcpy в папке программы: " + _scrcpy.ScrcpyExe,
+                    "LAN Tools",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+            System.Collections.Generic.List<ScrcpyDevice> devices = _scrcpy.ListDevices();
+            ScrcpyDevice ready = null;
+            ScrcpyDevice unauthorized = null;
+            foreach (ScrcpyDevice device in devices)
+            {
+                if (string.Equals(device.State, "device", StringComparison.OrdinalIgnoreCase))
+                {
+                    ready = device;
+                    break;
+                }
+                if (string.Equals(device.State, "unauthorized", StringComparison.OrdinalIgnoreCase))
+                {
+                    unauthorized = device;
+                }
+            }
+            if (ready == null)
+            {
+                if (unauthorized != null)
+                {
+                    _lblScrcpyDevice.Text = "Подтвердите отладку по USB на телефоне.";
+                    _lblScrcpyDevice.ForeColor = Ui.StartText;
+                }
+                else
+                {
+                    _lblScrcpyDevice.Text = "Телефон не найден. Подключите его по USB.";
+                    _lblScrcpyDevice.ForeColor = Ui.TextMuted;
+                }
+                return;
+            }
+
+            string error;
+            if (!_scrcpy.Start(_scrcpyHost.Handle, _scrcpyHost.Size, ready.Serial, out error))
+            {
+                _lblScrcpyStatus.Text = "Ошибка";
+                _lblScrcpyStatus.ForeColor = Ui.DangerText;
+                _lblScrcpyDevice.Text = error;
+                _lblScrcpyDevice.ForeColor = Ui.DangerText;
+                return;
+            }
+            _scrcpyActive = true;
+            _scrcpyDeviceName = ready.Display;
+            _btnScrcpy.Text = "Остановить экран";
+            ApplyScrcpyButtonStyle();
+            _lblScrcpyStatus.Text = "Запуск…";
+            _lblScrcpyStatus.ForeColor = Ui.StartText;
+            _lblScreenHint.Visible = true;
+        }
+
+        private string _scrcpyDeviceName = "";
+
+        private void StopScreen()
+        {
+            _scrcpy.Stop();
+            _scrcpyActive = false;
+            _scrcpyDeviceName = "";
+            _lblScreenHint.Visible = true;
+            _btnScrcpy.Text = "Запустить экран";
+            ApplyScrcpyButtonStyle();
+            _lblScrcpyStatus.Text = "Остановлен";
+            _lblScrcpyStatus.ForeColor = Ui.TextMuted;
+            RefreshDevices();
+        }
+
+        private void ApplyScrcpyButtonStyle()
+        {
+            if (_scrcpyActive)
+            {
+                _btnScrcpy.FillColor = Ui.StopBg;
+                _btnScrcpy.HoverColor = Ui.StopHover;
+                _btnScrcpy.TextColor = Ui.StopText;
+                _btnScrcpy.BorderColor = Ui.Stroke;
+            }
+            else
+            {
+                _btnScrcpy.FillColor = Ui.Accent;
+                _btnScrcpy.HoverColor = Ui.AccentHover;
+                _btnScrcpy.TextColor = Ui.OnAccent;
+                _btnScrcpy.BorderColor = Color.Empty;
+            }
+            _btnScrcpy.Invalidate();
+        }
+
+        private void PollScrcpy()
+        {
+            if (!_scrcpyActive) return;
+            if (!_scrcpy.IsRunning)
+            {
+                // scrcpy closed by itself: phone disconnected or start failed.
+                _scrcpy.Stop();
+                _scrcpyActive = false;
+                _scrcpyDeviceName = "";
+                _lblScreenHint.Visible = true;
+                _btnScrcpy.Text = "Запустить экран";
+                ApplyScrcpyButtonStyle();
+                _lblScrcpyStatus.Text = "Экран закрыт";
+                _lblScrcpyStatus.ForeColor = Ui.TextMuted;
+                RefreshDevices();
+                return;
+            }
+            bool embedded = _scrcpy.Poll();
+            if (embedded)
+            {
+                _lblScreenHint.Visible = false;
+                _lblScrcpyStatus.Text = "В эфире";
+                _lblScrcpyStatus.ForeColor = Ui.LiveText;
+            }
         }
 
         private void ShowCameraQr()
@@ -699,11 +950,21 @@ namespace LanWebcam.VirtualCamera
         private void OnTimerTick(object sender, EventArgs e)
         {
             UpdateUi();
+            PollScrcpy();
             _refreshCounter++;
             if (_refreshCounter >= 20) // ~4 seconds
             {
                 _refreshCounter = 0;
-                if (_tabs.SelectedIndex != 0) RefreshFileList();
+                if (_tabs.SelectedIndex == 1) RefreshFileList();
+            }
+            if (_tabs.SelectedIndex == 2 && !_scrcpyActive)
+            {
+                _deviceCounter++;
+                if (_deviceCounter >= 10) // ~2 seconds
+                {
+                    _deviceCounter = 0;
+                    RefreshDevices();
+                }
             }
         }
 
@@ -799,6 +1060,7 @@ namespace LanWebcam.VirtualCamera
         {
             if (_timer != null) _timer.Stop();
             if (_timer != null) _timer.Dispose();
+            _scrcpy.Dispose();
             _engine.Dispose();
             _fileServer.Dispose();
             if (_preview != null)

@@ -21,3 +21,4 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - Передача файлов через встроенную вкладку «Файлы» (WebView).
 - Автообновление приложения из GitHub Releases.
 - Автопоиск устройств в локальной сети.
+- Вкладка «Телефон» в Windows-приложении: экран Android по USB внутри окна (на базе scrcpy).

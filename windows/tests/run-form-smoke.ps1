@@ -18,6 +18,7 @@ $sources = @(
     'src\VirtualCamEngine.cs',
     'src\SettingsStore.cs',
     'src\UiTheme.cs',
+    'src\ScrcpyController.cs',
     'src\FileServer.cs',
     'src\MainForm.cs',
     'tests\FormSmokeTest.cs'
